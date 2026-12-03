@@ -164,6 +164,9 @@ dispositivo para no tener que volver a abrirlo.
 - En mundos enormes en el móvil la **vista satélite** no se carga sola (la cuadrícula sirve
   igual para elegir chunks); se puede activar en el menú de vista, y se simplifica sola
   (1 píxel = 2×2 o 4×4 bloques). `?satres=16|8|4` en la dirección la fuerza.
+- **Objetos**: cada dato se procesa según se lee y se suelta, y los objetos encontrados se
+  guardan en columnas numéricas. Probado con 400 000 entidades, 100 000 cofres y 2,7 millones de
+  montones: 239 MB de memoria máxima (antes 1,7 GB, que cerraba la página en el móvil).
 - **Semilla**: con un .tar.gz deja de leer en cuanto encuentra el level.dat (segundos).
 - El mundo modificado puede pasar de **4 GB** (se usa ZIP64). Probado en el navegador con
   archivos de 4,5 y 5 GB (`tests/browser-zip64.html`).
@@ -204,6 +207,7 @@ js/sizewarn.js          avisos de tiempo y espacio libre, pantalla encendida y d
 js/leveldb.js           lector de la LevelDB de Mojang (zlib/raw, .ldb, .log, MANIFEST)
 js/nbt.js               lector de NBT little-endian
 js/world.js             extracción de objetos (contenedores, entidades, jugadores)
+js/itemindex.js         lista compacta de objetos (columnas numéricas: millones de montones en pocos MB)
 js/search.js            búsqueda exacta/parecida, nombres y encantamientos
 chunks.html             herramienta de borrar chunks
 js/chunks.js            análisis de chunks y creación del registro de borrado

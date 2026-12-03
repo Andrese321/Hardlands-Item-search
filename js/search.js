@@ -1,6 +1,8 @@
 // Búsqueda por nombre exacto o parecido (tolera tildes, mayúsculas y
 // pequeñas faltas de ortografía) en español, inglés o por id.
 
+import { itemAt } from './itemindex.js';
+
 export const DIMENSIONS = { 0: 'Mundo normal', 1: 'Nether', 2: 'End' };
 
 export const ENCHANTS = {
@@ -142,12 +144,12 @@ const MIN_SCORE = 0.55;
  */
 export function prepare(index, names) {
   const ids = new Map();
-  for (const it of index.items) {
-    if (!ids.has(it.id)) {
-      const label = itemLabel(it.id, names);
-      ids.set(it.id, {
+  for (const id of index.items.ids) {
+    if (!ids.has(id)) {
+      const label = itemLabel(id, names);
+      ids.set(id, {
         label,
-        texts: [...new Set([normalize(label), normalize(prettyId(it.id)), normalize(it.id)])],
+        texts: [...new Set([normalize(label), normalize(prettyId(id)), normalize(id)])],
       });
     }
   }
@@ -159,7 +161,7 @@ function enchantText(ench) {
 }
 
 /**
- * @returns Array<{id,label,score,exact,reason,total,records:[item...]}>
+ * @returns Array<{id,label,score,exact,reason,total,records:[número de montón...]}>
  */
 export function search(index, prepared, query, filters = {}) {
   const q = normalize(query);
@@ -170,25 +172,32 @@ export function search(index, prepared, query, filters = {}) {
   for (const [id, { texts }] of prepared.ids) {
     idScores.set(id, q ? Math.max(...texts.map((t) => score(q, t))) : 1);
   }
+  // Puntuación por número de tipo (columna `id` de la lista compacta).
+  const { ids, id: idCol, loc: locCol, extra } = index.items;
+  const byNum = Float64Array.from(ids, (id) => idScores.get(id) || 0);
 
   const groups = new Map();
-  for (const it of index.items) {
-    const loc = index.locations[it.loc];
+  const n = idCol.length;
+  for (let i = 0; i < n; i++) {
+    const base = byNum[idCol[i]];
+    const ex = extra.get(i);
+    // Descarte rápido: ni el tipo ni su nombre/encantamientos pueden coincidir.
+    if (base < MIN_SCORE && !(q && ex && (ex.name || ex.ench))) continue;
+    const loc = index.locations[locCol[i]];
     if (kind !== 'all' && loc.kind !== kind) continue;
     if (dim !== 'all' && String(loc.dim) !== String(dim)) continue;
     if (player && loc.player !== player) continue;
-
-    let s = idScores.get(it.id) || 0;
+    let s = base;
     let reason = null;
-    if (q && it.name) {
-      const cs = score(q, normalize(it.name));
+    if (q && ex?.name) {
+      const cs = score(q, normalize(ex.name));
       if (cs > s) {
         s = cs;
         reason = 'name';
       }
     }
-    if (q && it.ench && s < EXACT) {
-      const es = score(q, enchantText(it.ench));
+    if (q && ex?.ench && s < EXACT) {
+      const es = score(q, enchantText(ex.ench));
       if (es >= 0.78 && es * 0.95 > s) {
         s = es * 0.95;
         reason = 'ench';
@@ -196,15 +205,16 @@ export function search(index, prepared, query, filters = {}) {
     }
     if (s < MIN_SCORE) continue;
 
-    let g = groups.get(it.id);
+    const id = ids[idCol[i]];
+    let g = groups.get(id);
     if (!g) {
-      g = { id: it.id, label: prepared.ids.get(it.id).label, score: 0, reasons: new Set(), total: 0, records: [] };
-      groups.set(it.id, g);
+      g = { id, label: prepared.ids.get(id).label, score: 0, reasons: new Set(), total: 0, records: [] };
+      groups.set(id, g);
     }
     g.score = Math.max(g.score, s);
     if (reason) g.reasons.add(reason);
-    g.total += it.count;
-    g.records.push(it);
+    g.total += index.items.count[i];
+    g.records.push(i); // número de montón (los objetos se crean solo al mostrarlos)
   }
 
   return [...groups.values()]
@@ -214,16 +224,23 @@ export function search(index, prepared, query, filters = {}) {
 
 /** Agrupa los registros de un resultado por lugar (mismo cofre / mismo jugador). */
 export function groupByPlace(index, records) {
+  // records: números de montón (de search) u objetos (itemsOf). Solo se crea
+  // el objeto de los montones con nombre o encantamientos (para mostrarlos).
   const places = new Map();
-  for (const it of records) {
-    const key = it.loc + '|' + (it.via ? it.via.join('>') : '');
+  const cols = index.items;
+  for (const r of records) {
+    const ex = typeof r === 'number' ? cols.extra.get(r) : r;
+    const loc = typeof r === 'number' ? cols.loc[r] : r.loc;
+    const count = typeof r === 'number' ? cols.count[r] : r.count;
+    const via = ex?.via;
+    const key = via ? loc + '|' + via.join('>') : loc;
     let p = places.get(key);
     if (!p) {
-      p = { loc: index.locations[it.loc], via: it.via || [], count: 0, items: [] };
+      p = { loc: index.locations[loc], via: via || [], count: 0, items: [] };
       places.set(key, p);
     }
-    p.count += it.count;
-    p.items.push(it);
+    p.count += count;
+    if (ex && (ex.name || ex.ench)) p.items.push(typeof r === 'number' ? itemAt(index, r) : r);
   }
   const list = [...places.values()];
   // Búsqueda alrededor de un punto: primero lo más cercano.

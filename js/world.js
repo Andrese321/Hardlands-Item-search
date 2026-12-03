@@ -1,7 +1,8 @@
 // Convierte la base de datos de un mundo Bedrock en un índice de objetos:
 // dónde está cada objeto (contenedor, entidad o jugador) y cuántos hay.
 
-import { readLevelDb, keyToString } from './leveldb.js';
+import { scanLevelDbNewestFirst, keyToString } from './leveldb.js';
+import { itemBuilder } from './itemindex.js';
 import { readNbt, readNbtList } from './nbt.js';
 
 const TAG_BLOCK_ENTITY = 49; // 0x31
@@ -336,17 +337,16 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   }
   if (!worldName) worldName = prefix.replace(/\/$/, '').split('/').pop() || 'Mundo';
 
-  onStatus('Leyendo la base de datos del mundo…');
-  const { entries, warnings } = await readLevelDb(dbFiles, {
-    wantKey: wantKeyIn(area),
-    blockFilter: skipBlocks ? blockFilterFor(area) : null,
-    onProgress: (p) => onProgress(p * 0.9),
-  });
-
-  onStatus('Buscando objetos…');
+  // Se procesa cada dato según se lee y se suelta (antes se guardaban todos los
+  // contenedores y entidades del mundo en memoria: en mundos de varios GB eso
+  // cerraba la página). Solo se recuerdan las claves ya vistas: se lee en el
+  // orden de LevelDB (lo más nuevo primero), así que la primera versión de cada
+  // clave es la actual.
+  onStatus('Buscando objetos en el mundo…');
+  const warnings = [];
   const locations = [];
   const locIndex = new Map();
-  const items = [];
+  const items = itemBuilder();
   const players = [];
   const stats = { containers: 0, entities: 0, players: 0, lootChests: 0, stacks: 0, total: 0, errors: 0 };
 
@@ -361,116 +361,142 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   };
 
   const add = (info, loc, via) => {
-    info.loc = loc;
-    if (via.length) info.via = via;
-    items.push(info);
+    items.add(info, loc, via);
     stats.stacks++;
     stats.total += info.count;
   };
 
-  // Dimensión de cada entidad moderna (actorprefix), sacada de las claves digp.
-  const actorDim = new Map();
-  for (const [k, value] of entries) {
-    if (!k.startsWith('digp')) continue;
-    const dim = k.length === 16 ? i32(Uint8Array.from(k, (c) => c.charCodeAt(0)), 12) : 0;
-    for (let p = 0; p + 8 <= value.length; p += 8) actorDim.set(hex(value, p, p + 8), dim);
-  }
-
-  const handleEntity = (nbt, dim) => {
-    if (!nbt || typeof nbt !== 'object') return;
+  // Entidades con objetos: se guardan sus objetos y la posición; la lista se
+  // completa con la dimensión (de las claves digp) al final.
+  const entityLoc = (nbt, dim, pos) => {
     const type = typeof nbt.identifier === 'string' ? nbt.identifier : 'desconocida';
-    const pos = floorPos(nbt.Pos);
-    if (area && !inArea(area, dim, pos?.[0], pos?.[2])) return;
-    let found = 0;
     const base = { kind: 'entity', type, dim, x: pos?.[0], y: pos?.[1], z: pos?.[2] };
     if (typeof nbt.CustomName === 'string' && nbt.CustomName) base.label = nbt.CustomName;
-    collectItems(nbt, (info, via, section) => {
-      const loc = location(`e|${nbt.UniqueID ?? Math.random()}|${type}|${pos}|${dim}`, base);
-      add(info, loc, via);
+    return { key: `e|${nbt.UniqueID ?? Math.random()}|${type}|${pos}`, base };
+  };
+  const handleEntity = (nbt, dim) => {
+    if (!nbt || typeof nbt !== 'object') return;
+    const pos = floorPos(nbt.Pos);
+    if (area && !inArea(area, dim, pos?.[0], pos?.[2])) return;
+    const { key, base } = entityLoc(nbt, dim, pos);
+    let found = 0;
+    collectItems(nbt, (info, via) => {
+      add(info, location(key + '|' + dim, base), via);
       found++;
     });
     if (found) stats.entities++;
   };
+  const pendingActors = new Map(); // id → { nbt resumido, objetos }
+  const actorDim = new Map(); // id → dimensión (solo Nether y End; lo demás es 0)
 
-  let processed = 0;
-  const totalEntries = entries.size || 1;
-
-  for (const [k, value] of entries) {
-    processed++;
-    if (processed % 2000 === 0) onProgress(0.9 + 0.1 * (processed / totalEntries));
-    try {
-      const len = k.length;
-      const isChunk = (len === 9 || len === 13) && !k.startsWith('~') && !k.startsWith('play');
-      if (isChunk) {
-        const kb = Uint8Array.from(k, (c) => c.charCodeAt(0));
-        const dim = len === 13 ? i32(kb, 8) : 0;
-        const tag = kb[len - 1];
-        const list = readNbtList(value);
-        if (tag === TAG_BLOCK_ENTITY) {
-          for (const be of list) {
-            if (!be || typeof be !== 'object') continue;
-            const type = typeof be.id === 'string' ? be.id : 'Bloque';
-            const x = num(be.x);
-            const y = num(be.y);
-            const z = num(be.z);
-            if (area && !inArea(area, dim, x, z)) continue;
-            if (be.LootTable && !(Array.isArray(be.Items) && be.Items.length)) stats.lootChests++;
-            const base = { kind: 'container', type, dim, x, y, z };
-            if (typeof be.CustomName === 'string' && be.CustomName) base.label = be.CustomName;
-            let found = 0;
-            collectItems(be, (info, via) => {
-              add(info, location(`c|${dim}|${x}|${y}|${z}|${type}`, base), via);
-              found++;
-            });
-            if (found) stats.containers++;
-          }
-        } else {
-          for (const ent of list) handleEntity(ent, dim);
+  const seen = new Set();
+  const handle = (k, value) => {
+    const len = k.length;
+    const isChunk = (len === 9 || len === 13) && !k.startsWith('~') && !k.startsWith('play');
+    if (isChunk) {
+      const kb = Uint8Array.from(k, (c) => c.charCodeAt(0));
+      const dim = len === 13 ? i32(kb, 8) : 0;
+      const tag = kb[len - 1];
+      const list = readNbtList(value);
+      if (tag === TAG_BLOCK_ENTITY) {
+        for (const be of list) {
+          if (!be || typeof be !== 'object') continue;
+          const type = typeof be.id === 'string' ? be.id : 'Bloque';
+          const x = num(be.x);
+          const y = num(be.y);
+          const z = num(be.z);
+          if (area && !inArea(area, dim, x, z)) continue;
+          if (be.LootTable && !(Array.isArray(be.Items) && be.Items.length)) stats.lootChests++;
+          const base = { kind: 'container', type, dim, x, y, z };
+          if (typeof be.CustomName === 'string' && be.CustomName) base.label = be.CustomName;
+          let found = 0;
+          collectItems(be, (info, via) => {
+            add(info, location(`c|${dim}|${x}|${y}|${z}|${type}`, base), via);
+            found++;
+          });
+          if (found) stats.containers++;
         }
-      } else if (k.startsWith('actorprefix')) {
-        const id = hex(Uint8Array.from(k.slice(11), (c) => c.charCodeAt(0)), 0, 8);
-        handleEntity(readNbt(value), actorDim.get(id) ?? 0);
-      } else if (k === '~local_player' || k.startsWith('player_server_')) {
-        const nbt = readNbt(value);
-        if (!nbt) continue;
-        const pos = floorPos(nbt.Pos);
-        const dim = num(nbt.DimensionId) ?? 0;
-        const player = {
-          id: k,
-          local: k === '~local_player',
-          dim,
-          x: pos?.[0],
-          y: pos != null ? pos[1] - 1 : undefined, // Pos es la altura de los ojos aprox.
-          z: pos?.[2],
-          stacks: 0,
-          total: 0,
-        };
-        if (area && !inArea(area, dim, player.x, player.z)) continue;
-        players.push(player);
-        stats.players++;
-        collectItems(nbt, (info, via, section) => {
-          const loc = location(`p|${k}|${section}`, { kind: 'player', player: k, section: section || 'Inventory', dim, x: player.x, y: player.y, z: player.z });
-          add(info, loc, via);
-          player.stacks++;
-          player.total += info.count;
-        });
+      } else {
+        for (const ent of list) handleEntity(ent, dim);
       }
-    } catch (e) {
-      stats.errors++;
-      if (stats.errors <= 5) warnings.push(`Dato dañado en la clave ${printable(k)}: ${e.message}`);
+    } else if (k.startsWith('digp')) {
+      const dim = len === 16 ? i32(Uint8Array.from(k, (c) => c.charCodeAt(0)), 12) : 0;
+      if (dim) for (let p = 0; p + 8 <= value.length; p += 8) actorDim.set(hex(value, p, p + 8), dim);
+    } else if (k.startsWith('actorprefix')) {
+      const nbt = readNbt(value);
+      if (!nbt || typeof nbt !== 'object') return;
+      const found = [];
+      collectItems(nbt, (info, via) => found.push([info, via]));
+      if (!found.length) return; // la mayoría de las entidades no llevan nada
+      const id = hex(Uint8Array.from(k.slice(11), (c) => c.charCodeAt(0)), 0, 8);
+      const pos = floorPos(nbt.Pos);
+      pendingActors.set(id, { ...entityLoc(nbt, 0, pos), pos, found });
+    } else if (k === '~local_player' || k.startsWith('player_server_')) {
+      const nbt = readNbt(value);
+      if (!nbt) return;
+      const pos = floorPos(nbt.Pos);
+      const dim = num(nbt.DimensionId) ?? 0;
+      const player = {
+        id: k,
+        local: k === '~local_player',
+        dim,
+        x: pos?.[0],
+        y: pos != null ? pos[1] - 1 : undefined, // Pos es la altura de los ojos aprox.
+        z: pos?.[2],
+        stacks: 0,
+        total: 0,
+      };
+      if (area && !inArea(area, dim, player.x, player.z)) return;
+      players.push(player);
+      stats.players++;
+      collectItems(nbt, (info, via, section) => {
+        const loc = location(`p|${k}|${section}`, { kind: 'player', player: k, section: section || 'Inventory', dim, x: player.x, y: player.y, z: player.z });
+        add(info, loc, via);
+        player.stacks++;
+        player.total += info.count;
+      });
     }
+  };
+
+  await scanLevelDbNewestFirst(dbFiles, {
+    wantKey: wantKeyIn(area),
+    blockFilter: skipBlocks ? blockFilterFor(area) : null,
+    onWarning: (msg) => warnings.push(msg),
+    onProgress: (p) => onProgress(p * 0.99),
+    onEntry: (key, seq, value) => {
+      const k = keyToString(key);
+      if (seen.has(k)) return; // versión antigua
+      seen.add(k);
+      if (!value) return; // borrada
+      try {
+        handle(k, value);
+      } catch (e) {
+        stats.errors++;
+        if (stats.errors <= 5) warnings.push(`Dato dañado en la clave ${printable(k)}: ${e.message}`);
+      }
+    },
+  });
+  seen.clear();
+
+  for (const [id, a] of pendingActors) {
+    const dim = actorDim.get(id) ?? 0;
+    if (area && !inArea(area, dim, a.pos?.[0], a.pos?.[2])) continue;
+    const loc = location(a.key + '|' + dim, { ...a.base, dim });
+    for (const [info, via] of a.found) add(info, loc, via);
+    stats.entities++;
   }
+  pendingActors.clear();
   if (stats.errors > 5) warnings.push(`${stats.errors} entradas dañadas en total se han ignorado.`);
 
   players.sort((a, b) => (a.local === b.local ? b.total - a.total : a.local ? -1 : 1));
   onProgress(1);
 
   return {
-    version: 1,
+    version: 2,
     worldName,
     area,
     scannedAt: Date.now(),
-    items,
+    items: items.done(),
     locations,
     players,
     stats,

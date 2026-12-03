@@ -6,6 +6,7 @@ import { findWorlds, scanWorld } from '../js/world.js';
 import { analyzeChunks, selectChunks, buildEditedWorld } from '../js/chunks.js';
 import { findStructures } from '../js/files.js';
 import { openZip } from '../js/zip.js';
+import { itemsOf } from '../js/itemindex.js';
 
 const load = (name) => new Blob([readFileSync(new URL('./fixtures/' + name, import.meta.url))]);
 const LONG = 'behavior_packs/' + 'Pack con un nombre larguísimo para probar rutas de más de cien letras '.repeat(2) + '/manifest.json';
@@ -67,7 +68,7 @@ test('las herramientas funcionan con un .tar.gz', async () => {
   // buscar objetos
   const index = await scanWorld(files, prefix);
   assert.equal(index.worldName, 'Mundo de prueba');
-  assert.ok(index.items.some((i) => i.id === 'minecraft:netherite_ingot'));
+  assert.ok(itemsOf(index).some((i) => i.id === 'minecraft:netherite_ingot'));
 
   // estructuras
   const db = files.filter((f) => f.path.startsWith(prefix + 'db/')).map((f) => ({ name: f.path.slice(prefix.length + 3), size: f.size, read: f.read }));
@@ -90,7 +91,7 @@ test('las herramientas funcionan con un .tar.gz', async () => {
   assert.ok(mc.entries.some((e) => e.name === 'level.dat'));
   assert.ok(!mc.entries.some((e) => e.name === 'server.properties'));
   const after = await scanWorld((await openArchive(new Blob([mcBytes]))).entries.map((e) => ({ path: e.name, size: e.size, read: () => mc.read(e) })));
-  assert.ok(!after.items.some((i) => i.id === 'minecraft:netherite_ingot'));
+  assert.ok(!itemsOf(after).some((i) => i.id === 'minecraft:netherite_ingot'));
 });
 
 test('nombres de salida', () => {

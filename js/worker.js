@@ -2,6 +2,7 @@
 
 import { openArchive } from './archive.js';
 import { findWorlds, scanWorld } from './world.js';
+import { transferList } from './itemindex.js';
 
 let files = null;
 
@@ -37,7 +38,8 @@ async function scan(prefix) {
     onProgress: (p) => postMessage({ type: 'progress', value: p }),
     onStatus: (text) => postMessage({ type: 'status', text }),
   });
-  postMessage({ type: 'done', index });
+  // Las columnas de objetos se pasan sin copiarlas (en mundos grandes son muchos MB).
+  postMessage({ type: 'done', index }, transferList(index));
 }
 
 self.onmessage = async ({ data }) => {

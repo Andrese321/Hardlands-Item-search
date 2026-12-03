@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { openZip } from '../js/zip.js';
 import { scanWorld } from '../js/world.js';
+import { itemsOf } from '../js/itemindex.js';
 import {
   analyzeChunks, selectChunks, buildEditedWorld, parseChunkKey, chunkKey, blocksToChunkZone, inZones,
 } from '../js/chunks.js';
@@ -51,7 +52,7 @@ test('borrar un chunk elimina terreno, cofres y entidades solo de ese chunk', as
 
   const before = await scanWorld((await filesOf(original)).files);
   const after = await scanWorld((await filesOf(edited)).files);
-  const ids = (idx) => idx.items.map((i) => i.id);
+  const ids = (idx) => itemsOf(idx).map((i) => i.id);
   // Del chunk (0,-1): cofre, barril, vagoneta y tótem tirado en el suelo.
   for (const gone of ['minecraft:netherite_ingot', 'minecraft:elytra', 'minecraft:emerald', 'minecraft:totem_of_undying']) {
     assert.ok(ids(before).includes(gone));
@@ -60,7 +61,7 @@ test('borrar un chunk elimina terreno, cofres y entidades solo de ese chunk', as
     assert.ok(!ids(after).includes(gone), gone + ' debería haberse borrado');
   }
   // El resto sigue: elytra del jugador, tolva del Nether, burro, inventarios.
-  assert.equal(after.items.filter((i) => i.id === 'minecraft:elytra').length, 1);
+  assert.equal(itemsOf(after).filter((i) => i.id === 'minecraft:elytra').length, 1);
   assert.ok(ids(after).includes('minecraft:gold_ingot'));
   assert.ok(ids(after).includes('minecraft:dragon_breath'));
   assert.equal(after.players.length, 2);
@@ -81,7 +82,7 @@ test('borrar todo excepto una zona', async () => {
   const a2 = await analyzeChunks(dbFiles((await filesOf(edited)).files));
   // analyzeChunks también ve las versiones antiguas: comprobamos con el lector real.
   const after = await scanWorld((await filesOf(edited)).files);
-  assert.ok(after.items.some((i) => i.id === 'minecraft:netherite_ingot'), 'el chunk (0,-1) está dentro de la zona protegida');
+  assert.ok(itemsOf(after).some((i) => i.id === 'minecraft:netherite_ingot'), 'el chunk (0,-1) está dentro de la zona protegida');
   assert.ok(a2.maxSeq >= a.maxSeq + chosen.length);
 });
 
@@ -132,6 +133,6 @@ test('.mcworld para el móvil: mundo dentro de una carpeta queda en la raíz', a
   assert.equal(names.length, inner.entries.length + 1);
   // y se lee como un mundo normal, ya sin el chunk borrado
   const world = await scanWorld((await filesOf(new Blob([mcBytes]))).files);
-  assert.ok(!world.items.some((i) => i.id === 'minecraft:netherite_ingot'));
+  assert.ok(!itemsOf(world).some((i) => i.id === 'minecraft:netherite_ingot'));
   assert.equal(world.worldName, 'Mundo de prueba');
 });

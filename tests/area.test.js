@@ -5,13 +5,14 @@ import { readFileSync } from 'node:fs';
 import { openZip } from '../js/zip.js';
 import { scanWorld, findWorlds, makeArea, inArea, chunkInArea, blockFilterFor, MAX_RADIUS } from '../js/world.js';
 import { groupByPlace } from '../js/search.js';
+import { itemsOf } from '../js/itemindex.js';
 
 const zipBlob = new Blob([readFileSync(new URL('./fixtures/test_world.mcworld', import.meta.url))]);
 async function files() {
   const zip = await openZip(zipBlob);
   return zip.entries.map((e) => ({ path: e.name, size: e.size, read: () => zip.read(e) }));
 }
-const norm = (idx) => idx.items.map((it) => JSON.stringify({ ...it, loc: idx.locations[it.loc] })).sort();
+const norm = (idx) => itemsOf(idx).map((it) => JSON.stringify({ ...it, loc: idx.locations[it.loc] })).sort();
 
 test('zona: validación y geometría del círculo', () => {
   assert.equal(MAX_RADIUS, 8000);
@@ -45,7 +46,7 @@ test('alrededor de un punto: solo lo de dentro del círculo, lo más cercano pri
     for (const r of [1, 30, 500, 8000]) {
       const area = { x: loc.x + 3, z: loc.z - 2, r, dim: loc.dim };
       const z = await scanWorld(f, prefix, { area });
-      const expected = full.items
+      const expected = itemsOf(full)
         .filter((it) => { const l = full.locations[it.loc]; return inArea(area, l.dim, l.x, l.z); })
         .map((it) => JSON.stringify({ ...it, loc: full.locations[it.loc] })).sort();
       assert.deepEqual(norm(z), expected, `zona ${JSON.stringify(area)}`);
@@ -55,7 +56,7 @@ test('alrededor de un punto: solo lo de dentro del círculo, lo más cercano pri
   }
   // orden por distancia
   const z = await scanWorld(f, prefix, { area: { x: 0, z: 0, r: 8000, dim: 0 } });
-  const places = groupByPlace(z, z.items).filter((p) => p.loc.x != null);
+  const places = groupByPlace(z, itemsOf(z)).filter((p) => p.loc.x != null);
   const d = places.map((p) => Math.hypot(p.loc.x, p.loc.z));
   assert.deepEqual(d, [...d].sort((a, b) => a - b));
 });

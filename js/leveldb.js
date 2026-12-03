@@ -487,14 +487,30 @@ function compareBytes(a, b) {
  * Llama a onEntry(key, seq, value|null) solo para las claves que acepte
  * `wantKey`, y a onSourceEnd() al terminar cada fichero.
  */
-export async function scanLevelDbNewestFirst(files, { wantKey, onEntry, onSourceEnd = () => {}, onProgress = () => {}, shouldStop = () => false }) {
+export async function scanLevelDbNewestFirst(files, {
+  wantKey, onEntry, onSourceEnd = () => {}, onProgress = () => {}, shouldStop = () => false,
+  blockFilter = null, onWarning = null,
+}) {
+  // Sin onWarning, los problemas son errores (como antes); con él, se avisa y se sigue.
+  const fail = (msg, e) => {
+    if (!onWarning) throw e || new Error(msg);
+    onWarning(msg);
+  };
   const byName = new Map(files.map((f) => [f.name, f]));
   let manifest = null;
   const current = byName.get('CURRENT');
-  if (current) {
-    const name = new TextDecoder().decode(await current.read()).trim();
-    const mf = byName.get(name);
-    if (mf) manifest = parseManifest(await mf.read());
+  try {
+    if (current) {
+      const name = new TextDecoder().decode(await current.read()).trim();
+      const mf = byName.get(name);
+      if (mf) manifest = parseManifest(await mf.read());
+      else if (onWarning) onWarning(`Falta el fichero ${name} de la base de datos.`);
+    } else if (onWarning) {
+      onWarning('Falta el fichero CURRENT de la base de datos.');
+    }
+  } catch (e) {
+    manifest = null;
+    fail('No se pudo leer el MANIFEST (' + e.message + ').', e);
   }
   const tables = [];
   const logs = [];
@@ -505,9 +521,15 @@ export async function scanLevelDbNewestFirst(files, { wantKey, onEntry, onSource
       if (!manifest || num >= manifest.logNumber || (manifest.prevLogNumber && num === manifest.prevLogNumber)) logs.push(f);
     } else if (!manifest || manifest.liveTables.has(num)) {
       // sin MANIFEST: todas como nivel 0 (la de número mayor es la más nueva)
-      tables.push({ f, num, level: manifest ? manifest.levels.get(num) : 0 });
+      tables.push({ f, num, level: manifest ? manifest.levels.get(num) ?? 0 : 0 });
     }
   }
+  if (manifest && onWarning) {
+    const present = new Set(tables.map((t) => t.num));
+    const missing = [...manifest.liveTables].filter((n) => !present.has(n));
+    if (missing.length) onWarning(`Faltan ${missing.length} ficheros .ldb: el mundo está incompleto.`);
+  }
+  if (tables.length + logs.length === 0) throw new Error('La carpeta db/ no contiene datos de LevelDB.');
   tables.sort((a, b) => a.level - b.level || (a.level === 0 ? b.num - a.num : a.num - b.num));
 
   const total = [...logs, ...tables.map((t) => t.f)].reduce((s, f) => s + (f.size || 0), 0) || 1;
@@ -515,32 +537,45 @@ export async function scanLevelDbNewestFirst(files, { wantKey, onEntry, onSource
 
   // Registros: pocos datos; se ordenan por clave y, a igual clave, del más nuevo al más viejo.
   const fromLogs = [];
+  logs.sort((a, b) => fileNumber(b.name) - fileNumber(a.name));
   for (const f of logs) {
-    for (const rec of logRecords(await f.read())) {
-      try {
-        readWriteBatch(rec, (key, seq, value) => {
-          if (wantKey(key)) fromLogs.push({ key: key.slice(), seq, value: value ? value.slice() : null });
-        });
-      } catch {
-        // registro dañado: se ignora
+    try {
+      for (const rec of logRecords(await f.read())) {
+        try {
+          readWriteBatch(rec, (key, seq, value) => {
+            if (wantKey(key)) fromLogs.push({ key: key.slice(), seq, value: value ? value.slice() : null });
+          });
+        } catch {
+          // registro dañado: se ignora
+        }
       }
+    } catch (e) {
+      fail(`No se pudo leer ${f.name}: ${e.message}`, e);
     }
     done += f.size || 0;
   }
   fromLogs.sort((a, b) => compareBytes(a.key, b.key) || b.seq - a.seq);
   for (const e of fromLogs) onEntry(e.key, e.seq, e.value);
+  fromLogs.length = 0;
   onSourceEnd();
   onProgress(done / total);
 
+  let failed = 0;
   for (const { f } of tables) {
     if (shouldStop()) return false;
-    readTable(await f.read(), (key, seq, value) => {
-      if (wantKey(key)) onEntry(key, seq, value);
-    });
+    try {
+      readTable(await f.read(), (key, seq, value) => {
+        if (wantKey(key)) onEntry(key, seq, value);
+      }, blockFilter);
+    } catch (e) {
+      failed++;
+      fail(`No se pudo leer ${f.name}: ${e.message}`, e);
+    }
     onSourceEnd();
     done += f.size || 0;
     onProgress(done / total);
   }
+  if (tables.length && failed === tables.length) throw new Error('No se pudo leer ninguna tabla de la base de datos.');
   return true;
 }
 
