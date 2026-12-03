@@ -1,7 +1,7 @@
 // Búsqueda por nombre exacto o parecido (tolera tildes, mayúsculas y
 // pequeñas faltas de ortografía) en español, inglés o por id.
 
-import { itemAt } from './itemindex.js';
+import { itemAt, locAt } from './itemindex.js';
 
 export const DIMENSIONS = { 0: 'Mundo normal', 1: 'Nether', 2: 'End' };
 
@@ -183,7 +183,7 @@ export function search(index, prepared, query, filters = {}) {
     const ex = extra.get(i);
     // Descarte rápido: ni el tipo ni su nombre/encantamientos pueden coincidir.
     if (base < MIN_SCORE && !(q && ex && (ex.name || ex.ench))) continue;
-    const loc = index.locations[locCol[i]];
+    const loc = locAt(index, locCol[i]);
     if (kind !== 'all' && loc.kind !== kind) continue;
     if (dim !== 'all' && String(loc.dim) !== String(dim)) continue;
     if (player && loc.player !== player) continue;
@@ -236,7 +236,7 @@ export function groupByPlace(index, records) {
     const key = via ? loc + '|' + via.join('>') : loc;
     let p = places.get(key);
     if (!p) {
-      p = { loc: index.locations[loc], via: via || [], count: 0, items: [] };
+      p = { loc: locAt(index, loc), via: via || [], count: 0, items: [] };
       places.set(key, p);
     }
     p.count += count;

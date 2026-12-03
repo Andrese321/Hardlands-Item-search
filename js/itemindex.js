@@ -9,7 +9,7 @@
 //   ids:    nombres distintos ('minecraft:diamond', …)
 //   id:     Uint16Array  posición en `ids` de cada montón
 //   count:  Uint16Array  cantidad
-//   loc:    Uint32Array  posición en `locations`
+//   loc:    Uint32Array  número de sitio (ver placeBuilder, más abajo)
 //   extra:  Map(montón → { damage?, name?, ench?, via? })
 
 export function itemBuilder() {
@@ -59,11 +59,120 @@ export function itemBuilder() {
       }
       n++;
     },
+    /** Quita los montones de los sitios de `drop` (Set). Devuelve cuántos y su total. */
+    dropLocs(drop) {
+      let w = 0;
+      let total = 0;
+      const moved = new Map();
+      for (let r = 0; r < n; r++) {
+        if (drop.has(loc[r])) {
+          total += count[r];
+          continue;
+        }
+        id[w] = id[r];
+        count[w] = count[r];
+        loc[w] = loc[r];
+        const e = extra.get(r);
+        if (e) moved.set(w, e);
+        w++;
+      }
+      const stacks = n - w;
+      n = w;
+      extra.clear();
+      for (const [k, e] of moved) extra.set(k, e);
+      return { stacks, total };
+    },
     done() {
       return { ids, id: id.slice(0, n), count: count.slice(0, n), loc: loc.slice(0, n), extra };
     },
   };
 }
+
+// ---------------------------------------------------------------- sitios
+//
+// Dónde está cada grupo de objetos (un cofre, una entidad, el inventario de un
+// jugador), también en columnas: un mundo de servidor puede tener millones de
+// entidades con objetos (soltados en el suelo, mobs con cosas en la mano…).
+//
+//   kind:  Uint8Array   0 contenedor, 1 entidad, 2 jugador
+//   type:  Uint32Array  posición en `types` ('Chest', 'minecraft:zombie', …)
+//   dim:   Int8Array
+//   x, y, z: Int32Array (NONE = sin posición)
+//   extra: Map(sitio → { label? } o { player, section })
+
+const KINDS = ['container', 'entity', 'player'];
+const NONE = -2147483648;
+
+export function placeBuilder() {
+  const types = [];
+  const typeOf = new Map();
+  let cap = 1024;
+  let n = 0;
+  let kind = new Uint8Array(cap);
+  let type = new Uint32Array(cap);
+  let dim = new Int8Array(cap);
+  let x = new Int32Array(cap);
+  let y = new Int32Array(cap);
+  let z = new Int32Array(cap);
+  const extra = new Map();
+  const grow = () => {
+    cap *= 2;
+    const g = (a) => {
+      const b = new a.constructor(cap);
+      b.set(a);
+      return b;
+    };
+    [kind, type, dim, x, y, z] = [kind, type, dim, x, y, z].map(g);
+  };
+  const coord = (v) => (v == null || !Number.isFinite(v) ? NONE : Math.max(-2147483647, Math.min(2147483647, Math.floor(v))));
+  return {
+    get length() {
+      return n;
+    },
+    /** o = { kind, type?, dim, x, y, z, label?, player?, section? } → número de sitio */
+    add(o) {
+      if (n === cap) grow();
+      kind[n] = KINDS.indexOf(o.kind);
+      const t = o.type ?? '';
+      let k = typeOf.get(t);
+      if (k === undefined) {
+        k = types.length;
+        types.push(t);
+        typeOf.set(t, k);
+      }
+      type[n] = k;
+      dim[n] = o.dim || 0;
+      x[n] = coord(o.x);
+      y[n] = coord(o.y);
+      z[n] = coord(o.z);
+      if (o.kind === 'player') extra.set(n, { player: o.player, section: o.section });
+      else if (o.label) extra.set(n, { label: o.label });
+      return n++;
+    },
+    setDim(i, d) {
+      dim[i] = d;
+    },
+    done() {
+      const cut = (a) => a.slice(0, n);
+      return { types, kind: cut(kind), type: cut(type), dim: cut(dim), x: cut(x), y: cut(y), z: cut(z), extra };
+    },
+  };
+}
+
+/** El sitio i como objeto { kind, type, dim, x, y, z, label? } o { kind: 'player', player, section, dim, x, y, z }. */
+export function locAt(index, i) {
+  const L = index.locations;
+  const v = (a) => (a[i] === NONE ? undefined : a[i]);
+  const k = KINDS[L.kind[i]];
+  const e = L.extra.get(i);
+  if (k === 'player') return { kind: k, player: e?.player, section: e?.section, dim: L.dim[i], x: v(L.x), y: v(L.y), z: v(L.z) };
+  const o = { kind: k, type: L.types[L.type[i]], dim: L.dim[i], x: v(L.x), y: v(L.y), z: v(L.z) };
+  if (e?.label) o.label = e.label;
+  return o;
+}
+
+/** Número de sitios. */
+export const locCount = (index) => index.locations.kind.length;
 
 /** Número de montones. */
 export const itemCount = (index) => index.items.id.length;
@@ -85,5 +194,6 @@ export function itemsOf(index) {
 
 /** Arrays que se pueden pasar entre hilos sin copiarlos. */
 export function transferList(index) {
-  return [index.items.id.buffer, index.items.count.buffer, index.items.loc.buffer];
+  const L = index.locations;
+  return [index.items.id.buffer, index.items.count.buffer, index.items.loc.buffer, L.kind.buffer, L.type.buffer, L.dim.buffer, L.x.buffer, L.y.buffer, L.z.buffer];
 }

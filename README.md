@@ -19,6 +19,8 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   círculo ni se descomprimen (se sabe por el índice de cada tabla). Con un radio de 100 bloques en
   un mundo de ~1500×1500 bloques, 32 ms en vez de 711 ms. Si casi todo el mundo cae dentro del
   círculo, tarda lo mismo que buscar en todo el mundo.
+  En el **Nether** hay una casilla para escribir coordenadas del mundo normal: se pasan al Nether
+  dividiendo X, Z y el radio entre 8 (como los portales) y se muestra el resultado antes de abrir.
 
 ## Borrar chunks (`chunks.html`)
 
@@ -164,9 +166,13 @@ dispositivo para no tener que volver a abrirlo.
 - En mundos enormes en el móvil la **vista satélite** no se carga sola (la cuadrícula sirve
   igual para elegir chunks); se puede activar en el menú de vista, y se simplifica sola
   (1 píxel = 2×2 o 4×4 bloques). `?satres=16|8|4` en la dirección la fuerza.
-- **Objetos**: cada dato se procesa según se lee y se suelta, y los objetos encontrados se
-  guardan en columnas numéricas. Probado con 400 000 entidades, 100 000 cofres y 2,7 millones de
-  montones: 239 MB de memoria máxima (antes 1,7 GB, que cerraba la página en el móvil).
+- **Objetos**: cada dato se procesa según se lee y se suelta, y los objetos encontrados y sus
+  sitios (cofres, entidades, jugadores) se guardan en columnas numéricas. Las tablas se recorren
+  como lo hace LevelDB: todos los niveles a la vez y en orden de clave (un cursor por nivel, con la
+  posición de cada tabla que da el MANIFEST), así que no hace falta recordar qué claves ya se han
+  visto y la memoria no crece con el tamaño del mundo. Probado con 3 millones de entidades, la
+  mitad con objetos: 279 MB de memoria máxima (2,7 GB en la versión g, que cerraba la página en el
+  móvil). Las entidades modernas se apuntan con 12 bytes hasta saber su dimensión (claves digp).
 - Los **.log** de la base de datos (cambios recientes que Minecraft aún no ha ordenado; en un
   servidor que no se cerró bien pueden ocupar GB) se leen por partes y en dos pasadas: la primera
   anota la versión más nueva de cada clave (solo una huella de 64 bits por clave) y la segunda

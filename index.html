@@ -43,6 +43,10 @@
               <label class="span2">Radio (bloques)<input id="area-r" type="number" inputmode="numeric" min="1" max="8000" step="1" value="1000"></label>
               <label class="span4">Dimensión<select id="area-dim"><option value="0">Mundo normal</option><option value="1">Nether</option><option value="2">End</option></select></label>
             </div>
+            <div id="area-scale-box" hidden>
+              <label class="check"><input type="checkbox" id="area-scale"><span>Son coordenadas del <strong>mundo normal</strong>: pasarlas al Nether (X, Z y radio ÷ 8, como los portales)</span></label>
+              <p id="area-scale-info" class="small muted" hidden></p>
+            </div>
             <p class="small muted">Solo se buscan los cofres, shulkers, entidades y jugadores dentro del círculo. Las partes del mundo que quedan fuera ni se descomprimen, así que cuanto más pequeño es el círculo respecto al mundo, más rápido va.</p>
             <p id="area-error" class="small area-error" hidden></p>
           </div>

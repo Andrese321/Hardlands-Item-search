@@ -34,7 +34,7 @@ export function saveIndex(index) {
 
 export async function loadIndex() {
   const index = await tx('readonly', (s) => s.get('last'));
-  return index && index.version === 2 ? index : null; // los de versiones anteriores se vuelven a escanear
+  return index && index.version === 3 ? index : null; // los de versiones anteriores se vuelven a escanear
 }
 
 const ALIAS_KEY = 'hardlands-aliases';

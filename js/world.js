@@ -2,7 +2,7 @@
 // dónde está cada objeto (contenedor, entidad o jugador) y cuántos hay.
 
 import { scanLevelDbNewestFirst, keyToString, keyTable } from './leveldb.js';
-import { itemBuilder } from './itemindex.js';
+import { itemBuilder, placeBuilder } from './itemindex.js';
 import { readNbt, readNbtList } from './nbt.js';
 
 const TAG_BLOCK_ENTITY = 49; // 0x31
@@ -50,7 +50,11 @@ export function makeArea(area) {
   if (![x, z, r].every(Number.isFinite)) throw new Error('Coordenadas o radio no válidos.');
   if (r < 1 || r > MAX_RADIUS) throw new Error(`El radio debe estar entre 1 y ${MAX_RADIUS} bloques.`);
   if (![0, 1, 2].includes(dim)) throw new Error('Dimensión no válida.');
-  return { x, z, r, dim };
+  const out = { x, z, r, dim };
+  // coordenadas originales del mundo normal (si se pasaron al Nether), solo para mostrarlas
+  const f = area.from;
+  if (f && [f.x, f.z, f.r].every(Number.isFinite)) out.from = { x: Math.round(f.x), z: Math.round(f.z), r: Math.round(f.r) };
+  return out;
 }
 
 /** ¿Está el bloque (x, z) de la dimensión `dim` dentro de la zona? */
@@ -344,21 +348,11 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   // clave es la actual.
   onStatus('Buscando objetos en el mundo…');
   const warnings = [];
-  const locations = [];
-  const locIndex = new Map();
+  const places = placeBuilder();
+  const playerLoc = new Map();
   const items = itemBuilder();
   const players = [];
   const stats = { containers: 0, entities: 0, players: 0, lootChests: 0, stacks: 0, total: 0, errors: 0 };
-
-  const location = (key, data) => {
-    let i = locIndex.get(key);
-    if (i === undefined) {
-      i = locations.length;
-      locations.push(data);
-      locIndex.set(key, i);
-    }
-    return i;
-  };
 
   const add = (info, loc, via) => {
     items.add(info, loc, via);
@@ -366,35 +360,44 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
     stats.total += info.count;
   };
 
-  // Entidades con objetos: se guardan sus objetos y la posición; la lista se
-  // completa con la dimensión (de las claves digp) al final.
-  const entityLoc = (nbt, dim, pos) => {
-    const type = typeof nbt.identifier === 'string' ? nbt.identifier : 'desconocida';
-    const base = { kind: 'entity', type, dim, x: pos?.[0], y: pos?.[1], z: pos?.[2] };
-    if (typeof nbt.CustomName === 'string' && nbt.CustomName) base.label = nbt.CustomName;
-    return { key: `e|${nbt.UniqueID ?? Math.random()}|${type}|${pos}`, base };
-  };
-  const handleEntity = (nbt, dim) => {
-    if (!nbt || typeof nbt !== 'object') return;
-    const pos = floorPos(nbt.Pos);
-    if (area && !inArea(area, dim, pos?.[0], pos?.[2])) return;
-    const { key, base } = entityLoc(nbt, dim, pos);
-    let found = 0;
-    collectItems(nbt, (info, via) => {
-      add(info, location(key + '|' + dim, base), via);
-      found++;
-    });
-    if (found) stats.entities++;
-  };
-  const pendingActors = new Map(); // id → { nbt resumido, objetos }
-  const actorDim = new Map(); // id → dimensión (solo Nether y End; lo demás es 0)
+  // Tipos de entidad con objetos (solo para el diagnóstico si la página se cierra).
+  const entityTypes = new Map();
+  const topTypes = () =>
+    [...entityTypes].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t, c]) => `${t.replace('minecraft:', '')} ${c}`).join(', ');
 
-  const seen = keySet();
-  const handle = (k, value) => {
+  // Añade los objetos de una entidad (un solo sitio para todos). Devuelve el sitio o -1.
+  const entityItems = (nbt, dim) => {
+    const type = typeof nbt.identifier === 'string' ? nbt.identifier : 'desconocida';
+    const pos = floorPos(nbt.Pos);
+    let loc = -1;
+    collectItems(nbt, (info, via) => {
+      if (loc < 0) {
+        const label = typeof nbt.CustomName === 'string' && nbt.CustomName ? nbt.CustomName : undefined;
+        loc = places.add({ kind: 'entity', type, dim, x: pos?.[0], y: pos?.[1], z: pos?.[2], label });
+      }
+      add(info, loc, via);
+    });
+    if (loc >= 0) {
+      stats.entities++;
+      entityTypes.set(type, (entityTypes.get(type) || 0) + 1);
+    }
+    return loc;
+  };
+
+  // Entidades modernas (actorprefix): su dimensión está en las claves digp, que
+  // pueden llegar antes o después. Se apuntan con dimensión 0 y al final se
+  // corrigen las del Nether y el End. Solo se guardan números (12 bytes por
+  // entidad): antes se guardaba cada entidad entera y con más de un millón se
+  // llenaba la memoria del móvil.
+  let pending = new Uint32Array(3 * 4096); // id (2 × 32 bits), sitio
+  let pendingN = 0;
+  const actorDim = keyTable(); // id de 8 bytes → dimensión (solo Nether y End)
+
+  let keys = 0;
+  const handle = (k, kb, value) => {
     const len = k.length;
     const isChunk = (len === 9 || len === 13) && !k.startsWith('~') && !k.startsWith('play');
     if (isChunk) {
-      const kb = Uint8Array.from(k, (c) => c.charCodeAt(0));
       const dim = len === 13 ? i32(kb, 8) : 0;
       const tag = kb[len - 1];
       const list = readNbtList(value);
@@ -407,30 +410,45 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
           const z = num(be.z);
           if (area && !inArea(area, dim, x, z)) continue;
           if (be.LootTable && !(Array.isArray(be.Items) && be.Items.length)) stats.lootChests++;
-          const base = { kind: 'container', type, dim, x, y, z };
-          if (typeof be.CustomName === 'string' && be.CustomName) base.label = be.CustomName;
-          let found = 0;
+          let loc = -1;
           collectItems(be, (info, via) => {
-            add(info, location(`c|${dim}|${x}|${y}|${z}|${type}`, base), via);
-            found++;
+            if (loc < 0) {
+              const label = typeof be.CustomName === 'string' && be.CustomName ? be.CustomName : undefined;
+              loc = places.add({ kind: 'container', type, dim, x, y, z, label });
+            }
+            add(info, loc, via);
           });
-          if (found) stats.containers++;
+          if (loc >= 0) stats.containers++;
         }
       } else {
-        for (const ent of list) handleEntity(ent, dim);
+        for (const ent of list) {
+          if (!ent || typeof ent !== 'object') continue;
+          const pos = floorPos(ent.Pos);
+          if (area && !inArea(area, dim, pos?.[0], pos?.[2])) continue;
+          entityItems(ent, dim);
+        }
       }
     } else if (k.startsWith('digp')) {
-      const dim = len === 16 ? i32(Uint8Array.from(k, (c) => c.charCodeAt(0)), 12) : 0;
-      if (dim) for (let p = 0; p + 8 <= value.length; p += 8) actorDim.set(hex(value, p, p + 8), dim);
+      const dim = len === 16 ? i32(kb, 12) : 0;
+      if (dim) for (let p = 0; p + 8 <= value.length; p += 8) actorDim.set(value.subarray(p, p + 8), dim);
     } else if (k.startsWith('actorprefix')) {
       const nbt = readNbt(value);
       if (!nbt || typeof nbt !== 'object') return;
-      const found = [];
-      collectItems(nbt, (info, via) => found.push([info, via]));
-      if (!found.length) return; // la mayoría de las entidades no llevan nada
-      const id = hex(Uint8Array.from(k.slice(11), (c) => c.charCodeAt(0)), 0, 8);
-      const pos = floorPos(nbt.Pos);
-      pendingActors.set(id, { ...entityLoc(nbt, 0, pos), pos, found });
+      // La zona se comprueba aquí solo por distancia; la dimensión, al final.
+      if (area) {
+        const pos = floorPos(nbt.Pos);
+        if (!inArea(area, area.dim, pos?.[0], pos?.[2])) return;
+      }
+      const loc = entityItems(nbt, 0);
+      if (loc < 0 || len !== 19) return;
+      if (pendingN + 3 > pending.length) {
+        const b = new Uint32Array(pending.length * 2);
+        b.set(pending);
+        pending = b;
+      }
+      pending[pendingN++] = (kb[11] | (kb[12] << 8) | (kb[13] << 16) | (kb[14] << 24)) >>> 0;
+      pending[pendingN++] = (kb[15] | (kb[16] << 8) | (kb[17] << 16) | (kb[18] << 24)) >>> 0;
+      pending[pendingN++] = loc;
     } else if (k === '~local_player' || k.startsWith('player_server_')) {
       const nbt = readNbt(value);
       if (!nbt) return;
@@ -450,7 +468,12 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
       players.push(player);
       stats.players++;
       collectItems(nbt, (info, via, section) => {
-        const loc = location(`p|${k}|${section}`, { kind: 'player', player: k, section: section || 'Inventory', dim, x: player.x, y: player.y, z: player.z });
+        const lk = `${k}|${section}`;
+        let loc = playerLoc.get(lk);
+        if (loc === undefined) {
+          loc = places.add({ kind: 'player', player: k, section: section || 'Inventory', dim, x: player.x, y: player.y, z: player.z });
+          playerLoc.set(lk, loc);
+        }
         add(info, loc, via);
         player.stacks++;
         player.total += info.count;
@@ -461,63 +484,60 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   await scanLevelDbNewestFirst(dbFiles, {
     wantKey: wantKeyIn(area),
     blockFilter: skipBlocks ? blockFilterFor(area) : null,
-    sortLogs: false,
+    latestOnly: true, // cada clave llega una vez, en su versión actual
     onWarning: (msg) => warnings.push(msg),
     onProgress: (p, detail) =>
-      onProgress(p * 0.99, detail != null ? `${detail} · ${seen.size} claves · ${items.length} objetos · ${pendingActors.size} entidades` : null),
+      onProgress(
+        p * 0.99,
+        detail != null ? `${detail} · ${keys} claves · ${items.length} objetos · ${stats.entities} entidades${entityTypes.size ? ` (${topTypes()})` : ''}` : null,
+      ),
     onEntry: (key, seq, value) => {
-      if (!seen.add(key)) return; // versión antigua
+      keys++;
       if (!value) return; // borrada
       const k = keyToString(key);
       try {
-        handle(k, value);
+        handle(k, key, value);
       } catch (e) {
         stats.errors++;
         if (stats.errors <= 5) warnings.push(`Dato dañado en la clave ${printable(k)}: ${e.message}`);
       }
     },
   });
-  seen.clear();
 
-  for (const [id, a] of pendingActors) {
-    const dim = actorDim.get(id) ?? 0;
-    if (area && !inArea(area, dim, a.pos?.[0], a.pos?.[2])) continue;
-    const loc = location(a.key + '|' + dim, { ...a.base, dim });
-    for (const [info, via] of a.found) add(info, loc, via);
-    stats.entities++;
+  // Dimensión de las entidades modernas (y, con zona, quitar las de otra dimensión).
+  const id8 = new Uint8Array(8);
+  const idv = new DataView(id8.buffer);
+  const outside = new Set();
+  for (let i = 0; i < pendingN; i += 3) {
+    idv.setUint32(0, pending[i], true);
+    idv.setUint32(4, pending[i + 1], true);
+    const dim = actorDim.get(id8) ?? 0;
+    if (dim) places.setDim(pending[i + 2], dim);
+    if (area && dim !== area.dim) outside.add(pending[i + 2]);
   }
-  pendingActors.clear();
+  pending = null;
+  actorDim.clear();
+  if (outside.size) {
+    const r = items.dropLocs(outside);
+    stats.stacks -= r.stacks;
+    stats.total -= r.total;
+    stats.entities -= outside.size;
+  }
   if (stats.errors > 5) warnings.push(`${stats.errors} entradas dañadas en total se han ignorado.`);
 
   players.sort((a, b) => (a.local === b.local ? b.total - a.total : a.local ? -1 : 1));
   onProgress(1);
 
   return {
-    version: 2,
+    version: 3,
     worldName,
     area,
     scannedAt: Date.now(),
     items: items.done(),
-    locations,
+    locations: places.done(),
     players,
     stats,
     warnings,
-  };
-}
-
-/**
- * Conjunto de claves (bytes) ya vistas, con huellas de 64 bits en vez de
- * cadenas (ver keyTable en leveldb.js): con millones de claves, cientos de MB menos.
- */
-export function keySet() {
-  const t = keyTable(false);
-  return {
-    get size() {
-      return t.size;
-    },
-    /** Añade la clave; true si no estaba. */
-    add: (key) => t.add(key),
-    clear: () => t.clear(),
   };
 }
 

@@ -5,7 +5,7 @@ import { openZip } from '../js/zip.js';
 import { scanWorld, findWorlds } from '../js/world.js';
 import { prepare, search, normalize, score, groupByPlace } from '../js/search.js';
 import { readTable } from '../js/leveldb.js';
-import { itemsOf } from '../js/itemindex.js';
+import { itemsOf, locAt, locCount } from '../js/itemindex.js';
 
 const names = JSON.parse(readFileSync(new URL('../data/names_es.json', import.meta.url)));
 const zipBlob = new Blob([readFileSync(new URL('./fixtures/test_world.mcworld', import.meta.url))]);
@@ -21,7 +21,7 @@ async function loadIndex() {
 const indexPromise = loadIndex();
 
 function where(index, id) {
-  return itemsOf(index).filter((i) => i.id === 'minecraft:' + id).map((i) => ({ ...i, place: index.locations[i.loc] }));
+  return itemsOf(index).filter((i) => i.id === 'minecraft:' + id).map((i) => ({ ...i, place: locAt(index, i.loc) }));
 }
 
 test('las tablas usan compresión zlib de Mojang y se leen', async () => {

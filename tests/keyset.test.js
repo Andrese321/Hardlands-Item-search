@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { keySet } from '../js/world.js';
+import { keyTable } from '../js/leveldb.js';
+const keySet = () => keyTable(false);
 
 test('keySet recuerda claves de bytes como un Set de cadenas', () => {
   const ks = keySet();

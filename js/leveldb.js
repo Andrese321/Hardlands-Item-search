@@ -285,6 +285,7 @@ function readWriteBatch(data, cb) {
 
 export function parseManifest(bytes) {
   const live = new Map(); // número de fichero -> nivel
+  const first = new Map(); // número de fichero -> clave más pequeña
   let logNumber = 0;
   let prevLogNumber = 0;
   let nextFile = 0;
@@ -305,6 +306,7 @@ export function parseManifest(bytes) {
           [, pos] = readVarint(rec, pos);
           [num, pos] = readVarint(rec, pos);
           live.delete(num);
+          first.delete(num);
           break;
         }
         case 7: {
@@ -313,9 +315,12 @@ export function parseManifest(bytes) {
           [level, pos] = readVarint(rec, pos);
           [num, pos] = readVarint(rec, pos);
           [, pos] = readVarint(rec, pos); // tamaño
-          [, pos] = readLenPrefixed(rec, pos);
+          let smallest;
+          [smallest, pos] = readLenPrefixed(rec, pos);
           [, pos] = readLenPrefixed(rec, pos);
           live.set(num, level);
+          // clave más pequeña de la tabla (sin los 8 bytes de secuencia y tipo)
+          if (smallest.length >= 8) first.set(num, smallest.slice(0, smallest.length - 8));
           break;
         }
         case 9: [prevLogNumber, pos] = readVarint(rec, pos); break;
@@ -324,7 +329,7 @@ export function parseManifest(bytes) {
       }
     }
   }
-  return { liveTables: new Set(live.keys()), levels: live, logNumber, prevLogNumber, nextFile, lastSequence };
+  return { liveTables: new Set(live.keys()), levels: live, smallest: first, logNumber, prevLogNumber, nextFile, lastSequence };
 }
 
 // ---------- tablas .ldb / .sst ----------
@@ -377,6 +382,11 @@ function decodeHandle(bytes, pos = 0) {
  * descomprimir el bloque) le interese; `lo` es null en el primer bloque.
  */
 export function readTable(file, cb, blockFilter = null) {
+  for (const [key, seq, value] of tableEntries(file, blockFilter)) cb(key, seq, value);
+}
+
+/** Entradas [clave, secuencia, valor|null] de una tabla, en orden. */
+function* tableEntries(file, blockFilter = null) {
   if (file.length < 48) throw new Error('LevelDB: tabla demasiado pequeña');
   const footer = file.subarray(file.length - 48);
   for (let i = 0; i < 8; i++) {
@@ -401,7 +411,7 @@ export function readTable(file, cb, blockFilter = null) {
       const n = ikey.length - 8;
       const type = ikey[n];
       const seq = u56(ikey, n + 1);
-      cb(ikey.subarray(0, n), seq, type === 1 ? value : null);
+      yield [ikey.subarray(0, n), seq, type === 1 ? value : null];
     }
   }
 }
@@ -644,6 +654,100 @@ function compareBytes(a, b) {
 }
 
 /**
+ * Recorre las tablas mezcladas en orden de clave (como un iterador de LevelDB):
+ * un cursor por tabla de nivel 0 y uno por cada nivel superior (sus tablas no
+ * se solapan, así que se abren de una en una). De cada clave se entrega solo la
+ * versión con la secuencia más alta, salvo si ya llegó de los .log.
+ */
+async function mergeTables(tables, manifest, { wantKey, onEntry, onProgress, shouldStop, blockFilter, fail, logKeys, done, total }) {
+  const byLevel = new Map();
+  for (const t of tables) {
+    const key = t.level === 0 ? 'L0-' + t.num : 'L' + t.level;
+    if (!byLevel.has(key)) byLevel.set(key, []);
+    byLevel.get(key).push({ ...t, smallest: manifest.smallest.get(t.num) });
+  }
+  const cursors = [...byLevel.values()].map((list) => ({
+    list: list.sort((a, b) => compareBytes(a.smallest, b.smallest) || a.num - b.num),
+    next: 0, // siguiente tabla por abrir
+    it: null,
+    key: null,
+    seq: 0,
+    value: null,
+  }));
+  let opened = 0;
+  let failed = 0;
+  // Avanza el cursor a su siguiente entrada deseada dentro de la tabla abierta.
+  const step = (c) => {
+    for (;;) {
+      let r;
+      try {
+        r = c.it.next();
+      } catch (e) {
+        failed++;
+        fail(`No se pudo leer una tabla de la base de datos: ${e.message}`, e);
+        r = { done: true };
+      }
+      if (r.done) {
+        c.it = null;
+        c.key = null;
+        return;
+      }
+      const [key, seq, value] = r.value;
+      if (!wantKey(key)) continue;
+      c.key = key;
+      c.seq = seq;
+      c.value = value;
+      return;
+    }
+  };
+  // Abre tablas hasta que el cursor tenga una entrada (o se acabe el nivel).
+  const fill = async (c) => {
+    while (!c.key && c.next < c.list.length) {
+      if (shouldStop()) return false;
+      const t = c.list[c.next++];
+      opened++;
+      onProgress(done / total, `tabla ${opened} de ${tables.length}: ${t.f.name} (${sizeLabel(t.f.size)}, nivel ${t.level})`);
+      try {
+        c.it = tableEntries(await t.f.read(), blockFilter);
+        step(c);
+      } catch (e) {
+        failed++;
+        c.it = null;
+        fail(`No se pudo leer ${t.f.name}: ${e.message}`, e);
+      }
+      done += t.f.size || 0;
+    }
+    return true;
+  };
+  for (const c of cursors) if (!(await fill(c))) return false;
+  let live = cursors.filter((c) => c.key);
+  while (live.length) {
+    // clave más pequeña; entre iguales, la secuencia más alta
+    let best = live[0];
+    for (let i = 1; i < live.length; i++) {
+      const c = live[i];
+      const d = compareBytes(c.key, best.key);
+      if (d < 0 || (d === 0 && c.seq > best.seq)) best = c;
+    }
+    const key = best.key;
+    if (logKeys.get(key) === undefined) onEntry(key, best.seq, best.value);
+    // las demás versiones de esta clave (en cualquier cursor) son antiguas
+    let refill = false;
+    for (const c of live) {
+      while (c.key && compareBytes(c.key, key) === 0) step(c);
+      if (!c.key) refill = true;
+    }
+    if (refill) {
+      for (const c of live) if (!c.key && !(await fill(c))) return false;
+      live = live.filter((c) => c.key);
+    }
+  }
+  if (tables.length && failed >= tables.length) throw new Error('No se pudo leer ninguna tabla de la base de datos.');
+  onProgress(done / total, '');
+  return true;
+}
+
+/**
  * Recorre la base de datos en el orden en que LevelDB busca una clave: primero
  * los registros (.log), después las tablas de nivel 0 de la más nueva a la más
  * vieja y luego los niveles 1, 2... Así, la PRIMERA vez que aparece una clave
@@ -660,8 +764,9 @@ function compareBytes(a, b) {
  */
 export async function scanLevelDbNewestFirst(files, {
   wantKey, onEntry, onSourceEnd = () => {}, onProgress = () => {}, shouldStop = () => false,
-  blockFilter = null, onWarning = null, sortLogs = true,
+  blockFilter = null, onWarning = null, sortLogs = true, latestOnly = false,
 }) {
+  if (latestOnly) sortLogs = false;
   // Sin onWarning, los problemas son errores (como antes); con él, se avisa y se sigue.
   const fail = (msg, e) => {
     if (!onWarning) throw e || new Error(msg);
@@ -759,7 +864,9 @@ export async function scanLevelDbNewestFirst(files, {
       }
     }
   }
-  newest.clear();
+  // Con latestOnly, `newest` sigue sirviendo: claves que ya llegaron de los .log.
+  if (!latestOnly) newest.clear();
+  else if (!direct) for (const e of fromLogs.values()) newest.set(e.key, -1);
   done += logBytes;
   onProgress(done / total, fromLogs.size ? `ordenando ${fromLogs.size} datos de los registros` : '');
   const sorted = [...fromLogs.values()].sort((a, b) => compareBytes(a.key, b.key));
@@ -769,6 +876,18 @@ export async function scanLevelDbNewestFirst(files, {
   onSourceEnd();
   onProgress(done / total, '');
 
+  // Con latestOnly, cada clave se entrega una sola vez (su versión actual).
+  // Si el MANIFEST dice dónde empieza cada tabla, se recorren los niveles a la
+  // vez y en orden de clave, como hace LevelDB (memoria fija: una tabla por
+  // nivel); si no, tabla a tabla recordando las claves ya vistas.
+  if (latestOnly && manifest && tables.every((t) => manifest.smallest.has(t.num)) &&
+      tables.filter((t) => t.level === 0).length <= 64) {
+    return mergeTables(tables, manifest, {
+      wantKey, onEntry, onProgress, shouldStop, blockFilter, fail, logKeys: newest, done, total,
+    });
+  }
+  const once = latestOnly ? (key) => newest.add(key) : () => true;
+
   let failed = 0;
   for (let i = 0; i < tables.length; i++) {
     const { f, level } = tables[i];
@@ -776,7 +895,7 @@ export async function scanLevelDbNewestFirst(files, {
     onProgress(done / total, `tabla ${i + 1} de ${tables.length}: ${f.name} (${sizeLabel(f.size)}, nivel ${level})`);
     try {
       readTable(await f.read(), (key, seq, value) => {
-        if (wantKey(key)) onEntry(key, seq, value);
+        if (wantKey(key) && once(key)) onEntry(key, seq, value);
       }, blockFilter);
     } catch (e) {
       failed++;

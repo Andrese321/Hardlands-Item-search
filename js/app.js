@@ -144,13 +144,21 @@ function readArea() {
     err.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return undefined;
   }
-  return { x, z, r, dim: Number($('area-dim').value) };
+  const dim = Number($('area-dim').value);
+  if (dim === 1 && $('area-scale').checked) return { ...toNether(x, z, r), dim, from: { x, z, r } };
+  return { x, z, r, dim };
+}
+
+// 1 bloque del Nether = 8 del mundo normal (como los portales).
+function toNether(x, z, r) {
+  return { x: Math.floor(x / 8), z: Math.floor(z / 8), r: Math.max(1, Math.round(r / 8)) };
 }
 
 function saveArea() {
   try {
     localStorage.setItem(AREA_KEY, JSON.stringify({
       mode: areaMode(), x: $('area-x').value, z: $('area-z').value, r: $('area-r').value, dim: $('area-dim').value,
+      scale: $('area-scale').checked,
     }));
   } catch {
     /* sin almacenamiento */
@@ -160,6 +168,16 @@ function saveArea() {
 function syncArea() {
   $('area-fields').hidden = areaMode() !== 'point';
   $('area-error').hidden = true;
+  const nether = $('area-dim').value === '1';
+  $('area-scale-box').hidden = !nether;
+  const info = $('area-scale-info');
+  const [x, z, r] = ['area-x', 'area-z', 'area-r'].map((id) => Number($(id).value));
+  const show = nether && $('area-scale').checked && [x, z, r].every(Number.isInteger) && r >= 1;
+  info.hidden = !show;
+  if (show) {
+    const n = toNether(x, z, r);
+    info.textContent = `En el Nether: X ${n.x} · Z ${n.z} · radio ${fmt.format(n.r)} bloques.`;
+  }
 }
 
 function restoreArea() {
@@ -167,6 +185,7 @@ function restoreArea() {
     const a = JSON.parse(localStorage.getItem(AREA_KEY) || 'null');
     if (a) {
       for (const id of ['x', 'z', 'r', 'dim']) if (a[id] != null && a[id] !== '') $('area-' + id).value = a[id];
+      $('area-scale').checked = !!a.scale;
       const radio = document.querySelector(`input[name=area][value=${a.mode === 'point' ? 'point' : 'all'}]`);
       if (radio) radio.checked = true;
     }
@@ -182,10 +201,17 @@ for (const r of document.querySelectorAll('input[name=area]')) {
     saveArea();
   });
 }
-for (const id of ['area-x', 'area-z', 'area-r', 'area-dim']) $(id).addEventListener('change', saveArea);
+for (const id of ['area-x', 'area-z', 'area-r', 'area-dim', 'area-scale']) {
+  $(id).addEventListener('change', () => {
+    syncArea();
+    saveArea();
+  });
+  $(id).addEventListener('input', syncArea);
+}
 
 function areaText(a) {
-  return `radio de ${fmt.format(a.r)} bloques alrededor de X ${a.x} · Z ${a.z} (${dimName(a.dim)})`;
+  const from = a.from ? ` = X ${a.from.x} · Z ${a.from.z} · radio ${fmt.format(a.from.r)} del mundo normal` : '';
+  return `radio de ${fmt.format(a.r)} bloques alrededor de X ${a.x} · Z ${a.z} (${dimName(a.dim)}${from})`;
 }
 
 $('input-zip').addEventListener('change', async (e) => {
