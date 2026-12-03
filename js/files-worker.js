@@ -33,7 +33,7 @@ async function open(data) {
       },
     });
     source = arc.editSource;
-    entries = arc.entries.map((e) => ({ path: e.name, size: e.size, read: () => arc.read(e) }));
+    entries = arc.entries.map((e) => ({ path: e.name, size: e.size, read: () => arc.read(e), stream: () => arc.stream(e) }));
   } else {
     const files = data.files.map((f) => ({ path: (f.webkitRelativePath || f.name).replace(/\\/g, '/'), file: f }));
     source = { kind: 'folder', files };
@@ -41,6 +41,7 @@ async function open(data) {
       path,
       size: file.size,
       read: async () => new Uint8Array(await file.arrayBuffer()),
+      stream: () => file.stream(),
     }));
   }
   postMessage({ type: 'files', files: entries.map(({ path, size }) => ({ path, size })) });
@@ -61,7 +62,7 @@ async function scan(worldPrefix) {
     const dbPrefix = prefix + 'db/';
     const db = entries
       .filter((e) => e.path.startsWith(dbPrefix) && !e.path.slice(dbPrefix.length).includes('/'))
-      .map((e) => ({ name: e.path.slice(dbPrefix.length), size: e.size, read: e.read }));
+      .map((e) => ({ name: e.path.slice(dbPrefix.length), size: e.size, read: e.read, stream: e.stream }));
     const ln = entries.find((e) => e.path === prefix + 'levelname.txt');
     if (ln) {
       try {

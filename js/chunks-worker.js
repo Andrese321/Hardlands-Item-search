@@ -48,10 +48,10 @@ const status = (text) => postMessage({ type: 'status', text });
 function readerFor(path) {
   if (source.kind === 'zip') {
     const e = source.zip.entries.find((x) => x.name === path);
-    return { size: e.size, read: () => source.zip.read(e) };
+    return { size: e.size, read: () => source.zip.read(e), stream: () => source.zip.stream(e) };
   }
   const f = source.files.find((x) => x.path === path).file;
-  return { size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) };
+  return { size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()), stream: () => f.stream() };
 }
 
 async function analyze(p) {

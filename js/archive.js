@@ -394,7 +394,7 @@ export async function openArchive(blob, { onProgress = () => {}, storage = 'auto
   const b = await head(blob, 512);
   if (b[0] === 0x50 && b[1] === 0x4b) {
     const zip = await openZip(blob);
-    return { kind: 'zip', storage: 'zip', entries: zip.entries, read: (e) => zip.read(e), editSource: { kind: 'zip', zip } };
+    return { kind: 'zip', storage: 'zip', entries: zip.entries, read: (e) => zip.read(e), stream: (e) => zip.stream(e), editSource: { kind: 'zip', zip } };
   }
   const gz = b[0] === 0x1f && b[1] === 0x8b;
   const tar = b.length >= 512 && latin1.decode(b.subarray(257, 262)) === 'ustar';
@@ -417,6 +417,7 @@ export async function openArchive(blob, { onProgress = () => {}, storage = 'auto
     storage: sink.kind,
     entries,
     read: async (e) => new Uint8Array(await e.blob.arrayBuffer()),
+    stream: (e) => e.blob.stream(),
     editSource: { kind: 'folder', files: entries.map((e) => ({ path: e.name, file: e.blob })) },
   };
 }

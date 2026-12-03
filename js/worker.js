@@ -18,7 +18,7 @@ function unpackProgress(p) {
 
 async function fromZip(file) {
   const arc = await openArchive(file, { onProgress: unpackProgress });
-  return arc.entries.map((e) => ({ path: e.name, size: e.size, read: () => arc.read(e) }));
+  return arc.entries.map((e) => ({ path: e.name, size: e.size, read: () => arc.read(e), stream: () => arc.stream(e) }));
 }
 
 function fromFolder(list) {
@@ -26,7 +26,7 @@ function fromFolder(list) {
     // webkitRelativePath = "MiMundo/db/000005.ldb": quitamos la carpeta elegida
     // solo si con ella no se encuentra el mundo (se resuelve en findWorlds).
     const path = (f.webkitRelativePath || f.name).replace(/\\/g, '/');
-    return { path, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) };
+    return { path, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()), stream: () => f.stream() };
   });
 }
 

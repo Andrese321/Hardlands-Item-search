@@ -167,6 +167,10 @@ dispositivo para no tener que volver a abrirlo.
 - **Objetos**: cada dato se procesa según se lee y se suelta, y los objetos encontrados se
   guardan en columnas numéricas. Probado con 400 000 entidades, 100 000 cofres y 2,7 millones de
   montones: 239 MB de memoria máxima (antes 1,7 GB, que cerraba la página en el móvil).
+- Los **.log** de la base de datos (cambios recientes que Minecraft aún no ha ordenado; en un
+  servidor que no se cerró bien pueden ocupar GB) se leen por partes y en dos pasadas: la primera
+  anota la versión más nueva de cada clave y la segunda copia solo esa. Probado con un mundo de
+  3,2 GB más un .log de 1,5 GB: 389 MB de memoria máxima (antes 6,7 GB).
 - **Semilla**: con un .tar.gz deja de leer en cuanto encuentra el level.dat (segundos).
 - El mundo modificado puede pasar de **4 GB** (se usa ZIP64). Probado en el navegador con
   archivos de 4,5 y 5 GB (`tests/browser-zip64.html`).

@@ -106,7 +106,25 @@ export async function openZip(blob) {
     throw new Error('Método de compresión ZIP no soportado (' + entry.method + ') en ' + entry.name);
   }
 
-  return { entries, read, raw };
+  /**
+   * El fichero descomprimido como ReadableStream (para leerlo por partes), o
+   * null si el navegador no sabe descomprimirlo así (entonces se usa read()).
+   */
+  async function stream(entry) {
+    const start = await dataStart(entry);
+    const s = blob.slice(start, start + entry.compSize).stream();
+    if (entry.method === 0) return s;
+    if (entry.method === 8 && typeof DecompressionStream === 'function') {
+      try {
+        return s.pipeThrough(new DecompressionStream('deflate-raw'));
+      } catch {
+        // sin «deflate-raw»
+      }
+    }
+    return null;
+  }
+
+  return { entries, read, raw, stream };
 }
 
 // ---------------------------------------------------------------- escritura

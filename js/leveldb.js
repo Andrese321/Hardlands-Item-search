@@ -150,9 +150,13 @@ function decompressBlock(raw, type) {
 
 const LOG_BLOCK = 32768;
 
-export function* logRecords(bytes) {
+/**
+ * Registros de un .log. `state` permite pasar el fichero por partes (cada parte
+ * empezando en un bloque de 32 KB): los registros partidos entre bloques se
+ * guardan en state.parts hasta completarse.
+ */
+export function* logRecords(bytes, state = { parts: null }) {
   let pos = 0;
-  let parts = null;
   while (pos + 7 <= bytes.length) {
     const left = LOG_BLOCK - (pos % LOG_BLOCK);
     if (left < 7) {
@@ -165,7 +169,7 @@ export function* logRecords(bytes) {
     const end = start + len;
     if (type === 0 || end > bytes.length || len > left - 7) {
       // Relleno o registro truncado: saltar al siguiente bloque.
-      parts = null;
+      state.parts = null;
       pos += left;
       continue;
     }
@@ -174,27 +178,82 @@ export function* logRecords(bytes) {
     const ok = crc32c(bytes, pos + 6, end) === expected;
     pos = end;
     if (!ok) {
-      parts = null;
+      state.parts = null;
       continue;
     }
     const data = bytes.subarray(start, end);
     if (type === 1) {
-      parts = null;
+      state.parts = null;
       yield data;
     } else if (type === 2) {
-      parts = [data];
+      state.parts = [data.slice()];
     } else if (type === 3) {
-      if (parts) parts.push(data);
+      if (state.parts) state.parts.push(data.slice());
     } else if (type === 4) {
-      if (parts) {
-        parts.push(data);
-        yield concat(parts);
+      if (state.parts) {
+        state.parts.push(data);
+        yield concat(state.parts);
       }
-      parts = null;
+      state.parts = null;
     } else {
-      parts = null;
+      state.parts = null;
     }
   }
+}
+
+/**
+ * Llama a onRecord(registro) por cada registro de un .log. Si el fichero se
+ * puede leer por partes (`stream()`), no se carga entero en memoria: en mundos
+ * de servidor que no se cerraron bien el .log puede ocupar cientos de MB.
+ */
+export async function forEachLogRecord(f, onRecord, onBytes = () => {}) {
+  const stream = f.stream ? await f.stream() : null;
+  if (!stream) {
+    for (const rec of logRecords(await f.read())) onRecord(rec);
+    return;
+  }
+  const state = { parts: null };
+  const CHUNK = LOG_BLOCK * 32; // 1 MB
+  let buf = new Uint8Array(CHUNK * 2);
+  let len = 0;
+  const flush = () => {
+    const whole = len - (len % LOG_BLOCK);
+    for (const rec of logRecords(buf.subarray(0, whole), state)) onRecord(rec);
+    buf.copyWithin(0, whole, len);
+    len -= whole;
+  };
+  let reader = null;
+  try {
+    reader = stream.getReader({ mode: 'byob' }); // se lee directamente en `buf` (sin basura)
+  } catch {
+    reader = null;
+  }
+  if (reader) {
+    for (;;) {
+      const { value, done } = await reader.read(new Uint8Array(buf.buffer, len, buf.length - len));
+      if (done) break;
+      buf = new Uint8Array(value.buffer);
+      len += value.length;
+      onBytes(value.length);
+      if (len >= CHUNK) flush();
+    }
+  } else {
+    reader = stream.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      onBytes(value.length);
+      let off = 0;
+      while (off < value.length) {
+        const n = Math.min(value.length - off, buf.length - len);
+        buf.set(value.subarray(off, off + n), len);
+        len += n;
+        off += n;
+        if (len >= CHUNK) flush();
+      }
+    }
+  }
+  for (const rec of logRecords(buf.subarray(0, len), state)) onRecord(rec);
 }
 
 // Recorre un WriteBatch: llama a cb(key, seq, value|null).
@@ -433,13 +492,13 @@ export async function scanLevelDb(files, { onEntry, onProgress = () => {}, stric
   logs.sort((a, b) => fileNumber(a.name) - fileNumber(b.name));
   for (const f of logs) {
     try {
-      for (const rec of logRecords(await f.read())) {
+      await forEachLogRecord(f, (rec) => {
         try {
           readWriteBatch(rec, cb);
         } catch {
           // registro dañado: se ignora (LevelDB también lo descarta al abrir)
         }
-      }
+      });
     } catch (e) {
       fail(`No se pudo leer ${f.name}: ${e.message}`);
     }
@@ -535,28 +594,54 @@ export async function scanLevelDbNewestFirst(files, {
   const total = [...logs, ...tables.map((t) => t.f)].reduce((s, f) => s + (f.size || 0), 0) || 1;
   let done = 0;
 
-  // Registros: pocos datos; se ordenan por clave y, a igual clave, del más nuevo al más viejo.
-  const fromLogs = [];
-  logs.sort((a, b) => fileNumber(b.name) - fileNumber(a.name));
-  for (const f of logs) {
-    try {
-      for (const rec of logRecords(await f.read())) {
-        try {
-          readWriteBatch(rec, (key, seq, value) => {
-            if (wantKey(key)) fromLogs.push({ key: key.slice(), seq, value: value ? value.slice() : null });
-          });
-        } catch {
-          // registro dañado: se ignora
-        }
+  // Registros (.log): se leen por partes y de cada clave solo se guarda la
+  // versión más nueva (un .log grande repite muchas veces las mismas entidades).
+  // Si se puede, en dos pasadas: la primera solo anota la secuencia más nueva de
+  // cada clave y la segunda copia únicamente esa versión (copiar todas, aunque
+  // luego se descarten, dispara la memoria con un .log de cientos de MB).
+  const fromLogs = new Map();
+  const newest = new Map();
+  const twoPass = logs.some((f) => f.stream && (f.size || 0) > 32 * 1024 * 1024);
+  const logBytes = logs.reduce((n, f) => n + (f.size || 0), 0);
+  const passes = twoPass ? 2 : 1;
+  let logDone = 0;
+  const logProgress = (n) => {
+    logDone += n;
+    onProgress((logDone / passes) / total);
+  };
+  for (let pass = twoPass ? 1 : 2; pass <= 2; pass++) {
+    for (const f of logs) {
+      try {
+        await forEachLogRecord(f, (rec) => {
+          try {
+            readWriteBatch(rec, (key, seq, value) => {
+              if (!wantKey(key)) return;
+              const k = keyToString(key);
+              if (pass === 1) {
+                if (!(newest.get(k) > seq)) newest.set(k, seq);
+                return;
+              }
+              if (twoPass && newest.get(k) !== seq) return;
+              const prev = fromLogs.get(k);
+              if (prev && prev.seq > seq) return;
+              fromLogs.set(k, { key: key.slice(), seq, value: value ? value.slice() : null });
+            });
+          } catch {
+            // registro dañado: se ignora
+          }
+        }, logProgress);
+      } catch (e) {
+        if (pass === 2) fail(`No se pudo leer ${f.name}: ${e.message}`, e);
       }
-    } catch (e) {
-      fail(`No se pudo leer ${f.name}: ${e.message}`, e);
     }
-    done += f.size || 0;
   }
-  fromLogs.sort((a, b) => compareBytes(a.key, b.key) || b.seq - a.seq);
-  for (const e of fromLogs) onEntry(e.key, e.seq, e.value);
-  fromLogs.length = 0;
+  newest.clear();
+  done += logBytes;
+  onProgress(done / total);
+  const sorted = [...fromLogs.values()].sort((a, b) => compareBytes(a.key, b.key));
+  fromLogs.clear();
+  for (const e of sorted) onEntry(e.key, e.seq, e.value);
+  sorted.length = 0;
   onSourceEnd();
   onProgress(done / total);
 

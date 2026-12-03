@@ -323,7 +323,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   const dbPrefix = prefix + 'db/';
   const dbFiles = files
     .filter((f) => f.path.startsWith(dbPrefix) && !f.path.slice(dbPrefix.length).includes('/'))
-    .map((f) => ({ name: f.path.slice(dbPrefix.length), size: f.size, read: f.read }));
+    .map((f) => ({ name: f.path.slice(dbPrefix.length), size: f.size, read: f.read, stream: f.stream }));
   if (!dbFiles.length) throw new Error('No se encontró la carpeta db/ del mundo.');
 
   let worldName = '';
