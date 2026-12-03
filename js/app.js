@@ -159,6 +159,7 @@ function saveArea() {
     localStorage.setItem(AREA_KEY, JSON.stringify({
       mode: areaMode(), x: $('area-x').value, z: $('area-z').value, r: $('area-r').value, dim: $('area-dim').value,
       scale: $('area-scale').checked,
+      entities: $('opt-entities').checked,
     }));
   } catch {
     /* sin almacenamiento */
@@ -186,6 +187,7 @@ function restoreArea() {
     if (a) {
       for (const id of ['x', 'z', 'r', 'dim']) if (a[id] != null && a[id] !== '') $('area-' + id).value = a[id];
       $('area-scale').checked = !!a.scale;
+      $('opt-entities').checked = !!a.entities;
       const radio = document.querySelector(`input[name=area][value=${a.mode === 'point' ? 'point' : 'all'}]`);
       if (radio) radio.checked = true;
     }
@@ -201,7 +203,7 @@ for (const r of document.querySelectorAll('input[name=area]')) {
     saveArea();
   });
 }
-for (const id of ['area-x', 'area-z', 'area-r', 'area-dim', 'area-scale']) {
+for (const id of ['area-x', 'area-z', 'area-r', 'area-dim', 'area-scale', 'opt-entities']) {
   $(id).addEventListener('change', () => {
     syncArea();
     saveArea();
@@ -221,7 +223,7 @@ $('input-zip').addEventListener('change', async (e) => {
   if (area === undefined) return;
   if (!file || !(await checkBeforeOpen(file.size, { tar: looksLikeTar(file.name), tool: 'items' }))) return;
   markStart(`«${file.name}»`, file.size);
-  beginScan({ type: 'open', zip: file, area });
+  beginScan({ type: 'open', zip: file, area, entities: $('opt-entities').checked });
 });
 
 $('input-folder').addEventListener('change', async (e) => {
@@ -232,7 +234,7 @@ $('input-folder').addEventListener('change', async (e) => {
   const size = files.reduce((s, f) => s + f.size, 0);
   if (!files.length || !(await checkBeforeOpen(size, { tool: 'items' }))) return;
   markStart('la carpeta del mundo', size);
-  beginScan({ type: 'open', files, area });
+  beginScan({ type: 'open', files, area, entities: $('opt-entities').checked });
 });
 
 $('btn-error').addEventListener('click', () => {
@@ -259,8 +261,11 @@ async function onIndex(index, fresh) {
     `${fmt.format(s.total)} objetos · ${fmt.format(s.containers)} contenedores · ` +
     `${fmt.format(s.players)} jugadores · escaneado ${new Date(index.scannedAt).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}`;
   const an = $('area-note');
-  an.hidden = !index.area;
-  if (index.area) an.textContent = `📍 Solo la zona: ${areaText(index.area)}. Los resultados van del más cercano al más lejano.`;
+  const parts = [];
+  if (index.area) parts.push(`📍 Solo la zona: ${areaText(index.area)}. Los resultados van del más cercano al más lejano.`);
+  if (index.entities === false) parts.push('Sin entidades: solo contenedores (cofres, barriles, shulkers…) y jugadores.');
+  an.hidden = !parts.length;
+  an.textContent = parts.join(' ');
 
   const notes = [...index.warnings];
   if (s.lootChests) {
@@ -286,7 +291,8 @@ async function refreshCached() {
     $('cached').hidden = false;
     const b = $('btn-cached');
     b.textContent = `${cached.worldName} · ${new Date(cached.scannedAt).toLocaleDateString('es-ES')}` +
-      (cached.area ? ` · radio ${fmt.format(cached.area.r)} en X ${cached.area.x} Z ${cached.area.z}` : '');
+      (cached.area ? ` · radio ${fmt.format(cached.area.r)} en X ${cached.area.x} Z ${cached.area.z}` : '') +
+      (cached.entities === false ? ' · sin entidades' : '');
     b.onclick = () => onIndex(cached, false);
   } catch {
     /* sin caché */

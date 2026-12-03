@@ -31,10 +31,12 @@ function fromFolder(list) {
 }
 
 let area = null;
+let entities = true;
 
 async function scan(prefix) {
   const index = await scanWorld(files, prefix, {
     area,
+    entities,
     onProgress: (p, detail) => postMessage({ type: 'progress', value: p, detail }),
     onStatus: (text) => postMessage({ type: 'status', text }),
   });
@@ -46,6 +48,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.type === 'open') {
       area = data.area || null;
+      entities = data.entities !== false;
       postMessage({ type: 'status', text: 'Abriendo archivo…' });
       if (data.zip) {
         files = await fromZip(data.zip);

@@ -87,19 +87,34 @@ function chunkOfKey(key) {
 }
 
 /** Claves que interesan al buscador (opcionalmente solo las de la zona). */
-export function wantKeyIn(area) {
-  if (!area) return wantKey;
+/**
+ * Claves que interesan. Sin `entities` solo contenedores y jugadores: ni
+ * entidades de los chunks, ni las modernas (actorprefix), ni sus dimensiones (digp).
+ */
+export function wantKeyIn(area, entities = true) {
+  const base = entities ? wantKey : wantKeyNoEntities;
+  if (!area) return base;
   return (key) => {
     if (isChunkTag(key)) {
+      if (!entities && key[key.length - 1] !== TAG_BLOCK_ENTITY) return false;
       const { cx, cz, dim } = chunkOfKey(key);
       return chunkInArea(area, dim, cx, cz);
     }
-    return wantKey(key);
+    return base(key);
   };
+}
+
+function wantKeyNoEntities(key) {
+  if (isChunkTag(key)) return key[key.length - 1] === TAG_BLOCK_ENTITY;
+  const c = key[0];
+  if (c === 0x70) return startsWith(key, P_PLAYER); // p
+  if (c === 0x7e) return startsWith(key, P_LOCAL); // ~
+  return false;
 }
 
 // Prefijos de las claves que no son de chunks (ver wantKey).
 const OTHER_PREFIXES = [P_ACTOR, P_DIGP, P_PLAYER, P_LOCAL].map((p) => Uint8Array.from(p));
+const PLAYER_PREFIXES = [P_PLAYER, P_LOCAL].map((p) => Uint8Array.from(p));
 
 function cmp(a, b) {
   const n = Math.min(a.length, b.length);
@@ -125,7 +140,7 @@ const beAt = (key, at) => (((key[at] ?? 0) << 24) | ((key[at + 1] ?? 0) << 16) |
  * LevelDB, para poder preguntar «¿cuál es la primera clave de la zona ≥ k?»
  * sin tener la lista entera (puede haber ~800 000 chunks con radio 8000).
  */
-function areaKeys(area) {
+function areaKeys(area, entities = true) {
   const cmin = Math.floor((area.x - area.r) / 16);
   const cmax = Math.floor((area.x + area.r) / 16);
   const xs = [];
@@ -137,9 +152,8 @@ function areaKeys(area) {
     if (zs.length) xs.push({ cx, key: leOrder(cx), zs: Uint32Array.from(zs).sort() });
   }
   xs.sort((a, b) => a.key - b.key);
-  const suffixes = area.dim === 0
-    ? [[TAG_BLOCK_ENTITY], [TAG_ENTITY]]
-    : [[area.dim, 0, 0, 0, TAG_BLOCK_ENTITY], [area.dim, 0, 0, 0, TAG_ENTITY]];
+  const tags = entities ? [TAG_BLOCK_ENTITY, TAG_ENTITY] : [TAG_BLOCK_ENTITY];
+  const suffixes = tags.map((t) => (area.dim === 0 ? [t] : [area.dim, 0, 0, 0, t]));
   const make = (xi, zi, si) => {
     const out = new Uint8Array(8 + suffixes[si].length);
     const v = new DataView(out.buffer);
@@ -189,12 +203,14 @@ function areaKeys(area) {
  * nuevas y jugadores. Con una zona se saltan todos los bloques que solo tienen
  * chunks de fuera: cuanto más pequeña sea respecto al mundo, más rápido.
  */
-export function blockFilterFor(area) {
-  const next = area ? areaKeys(area) : null;
+export function blockFilterFor(area, entities = true) {
+  const next = area ? areaKeys(area, entities) : null;
   const cand = new Uint8Array(13);
   const inRange = (lo, hi, k) => (!lo || cmp(lo, k) <= 0) && cmp(k, hi) <= 0;
+  const prefixes = entities ? OTHER_PREFIXES : PLAYER_PREFIXES;
+  const tags = entities ? [TAG_BLOCK_ENTITY, TAG_ENTITY] : [TAG_BLOCK_ENTITY];
   return (lo, hi) => {
-    for (const p of OTHER_PREFIXES) if (rangeHasPrefix(lo, hi, p)) return true;
+    for (const p of prefixes) if (rangeHasPrefix(lo, hi, p)) return true;
     if (next) {
       const k = next(lo);
       return !!k && cmp(k, hi) <= 0;
@@ -213,7 +229,7 @@ export function blockFilterFor(area) {
         cand[9] = cand[10] = cand[11] = 0;
         k = cand;
       }
-      for (const tag of [TAG_BLOCK_ENTITY, TAG_ENTITY]) {
+      for (const tag of tags) {
         k[k.length - 1] = tag;
         if (inRange(lo, hi, k)) return true;
       }
@@ -322,7 +338,7 @@ export function findWorlds(paths) {
  * @param files Array<{path, size, read()}> rutas relativas (con "/").
  * @param prefix carpeta del mundo dentro de `files` ('' si está en la raíz).
  */
-export async function scanWorld(files, prefix = '', { onProgress = () => {}, onStatus = () => {}, area = null, skipBlocks = true } = {}) {
+export async function scanWorld(files, prefix = '', { onProgress = () => {}, onStatus = () => {}, area = null, skipBlocks = true, entities = true } = {}) {
   area = makeArea(area);
   const dbPrefix = prefix + 'db/';
   const dbFiles = files
@@ -482,14 +498,17 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   };
 
   await scanLevelDbNewestFirst(dbFiles, {
-    wantKey: wantKeyIn(area),
-    blockFilter: skipBlocks ? blockFilterFor(area) : null,
+    wantKey: wantKeyIn(area, entities),
+    blockFilter: skipBlocks ? blockFilterFor(area, entities) : null,
     latestOnly: true, // cada clave llega una vez, en su versión actual
     onWarning: (msg) => warnings.push(msg),
     onProgress: (p, detail) =>
       onProgress(
         p * 0.99,
-        detail != null ? `${detail} · ${keys} claves · ${items.length} objetos · ${stats.entities} entidades${entityTypes.size ? ` (${topTypes()})` : ''}` : null,
+        detail != null
+          ? `${detail} · ${keys} claves · ${items.length} objetos` +
+              (entities ? ` · ${stats.entities} entidades${entityTypes.size ? ` (${topTypes()})` : ''}` : ' · sin entidades')
+          : null,
       ),
     onEntry: (key, seq, value) => {
       keys++;
@@ -530,6 +549,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
 
   return {
     version: 3,
+    entities,
     worldName,
     area,
     scannedAt: Date.now(),

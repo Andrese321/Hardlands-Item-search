@@ -286,6 +286,7 @@ function readWriteBatch(data, cb) {
 export function parseManifest(bytes) {
   const live = new Map(); // número de fichero -> nivel
   const first = new Map(); // número de fichero -> clave más pequeña
+  const last = new Map(); // número de fichero -> clave más grande
   let logNumber = 0;
   let prevLogNumber = 0;
   let nextFile = 0;
@@ -307,6 +308,7 @@ export function parseManifest(bytes) {
           [num, pos] = readVarint(rec, pos);
           live.delete(num);
           first.delete(num);
+          last.delete(num);
           break;
         }
         case 7: {
@@ -316,11 +318,13 @@ export function parseManifest(bytes) {
           [num, pos] = readVarint(rec, pos);
           [, pos] = readVarint(rec, pos); // tamaño
           let smallest;
+          let largest;
           [smallest, pos] = readLenPrefixed(rec, pos);
-          [, pos] = readLenPrefixed(rec, pos);
+          [largest, pos] = readLenPrefixed(rec, pos);
           live.set(num, level);
-          // clave más pequeña de la tabla (sin los 8 bytes de secuencia y tipo)
+          // claves más pequeña y más grande de la tabla (sin los 8 bytes de secuencia y tipo)
           if (smallest.length >= 8) first.set(num, smallest.slice(0, smallest.length - 8));
+          if (largest.length >= 8) last.set(num, largest.slice(0, largest.length - 8));
           break;
         }
         case 9: [prevLogNumber, pos] = readVarint(rec, pos); break;
@@ -329,7 +333,7 @@ export function parseManifest(bytes) {
       }
     }
   }
-  return { liveTables: new Set(live.keys()), levels: live, smallest: first, logNumber, prevLogNumber, nextFile, lastSequence };
+  return { liveTables: new Set(live.keys()), levels: live, smallest: first, largest: last, logNumber, prevLogNumber, nextFile, lastSequence };
 }
 
 // ---------- tablas .ldb / .sst ----------
@@ -659,7 +663,7 @@ function compareBytes(a, b) {
  * se solapan, así que se abren de una en una). De cada clave se entrega solo la
  * versión con la secuencia más alta, salvo si ya llegó de los .log.
  */
-async function mergeTables(tables, manifest, { wantKey, onEntry, onProgress, shouldStop, blockFilter, fail, logKeys, done, total }) {
+async function mergeTables(tables, manifest, { wantKey, onEntry, onProgress, shouldStop, blockFilter, fail, logKeys, done, total, useless }) {
   const byLevel = new Map();
   for (const t of tables) {
     const key = t.level === 0 ? 'L0-' + t.num : 'L' + t.level;
@@ -706,6 +710,10 @@ async function mergeTables(tables, manifest, { wantKey, onEntry, onProgress, sho
       if (shouldStop()) return false;
       const t = c.list[c.next++];
       opened++;
+      if (useless(t)) {
+        done += t.f.size || 0;
+        continue;
+      }
       onProgress(done / total, `tabla ${opened} de ${tables.length}: ${t.f.name} (${sizeLabel(t.f.size)}, nivel ${t.level})`);
       try {
         c.it = tableEntries(await t.f.read(), blockFilter);
@@ -807,6 +815,15 @@ export async function scanLevelDbNewestFirst(files, {
   }
   if (tables.length + logs.length === 0) throw new Error('La carpeta db/ no contiene datos de LevelDB.');
   tables.sort((a, b) => a.level - b.level || (a.level === 0 ? b.num - a.num : a.num - b.num));
+  // Tablas enteras sin nada que interese (según sus claves primera y última,
+  // que da el MANIFEST): ni se leen. Con una zona pequeña, o sin entidades, son
+  // muchas (las entidades modernas van todas juntas en tablas propias).
+  const useless = (t) => {
+    if (!blockFilter || !manifest) return false;
+    const lo = manifest.smallest.get(t.num);
+    const hi = manifest.largest.get(t.num);
+    return !!(lo && hi) && !blockFilter(lo, hi);
+  };
 
   const total = [...logs, ...tables.map((t) => t.f)].reduce((s, f) => s + (f.size || 0), 0) || 1;
   let done = 0;
@@ -883,7 +900,7 @@ export async function scanLevelDbNewestFirst(files, {
   if (latestOnly && manifest && tables.every((t) => manifest.smallest.has(t.num)) &&
       tables.filter((t) => t.level === 0).length <= 64) {
     return mergeTables(tables, manifest, {
-      wantKey, onEntry, onProgress, shouldStop, blockFilter, fail, logKeys: newest, done, total,
+      wantKey, onEntry, onProgress, shouldStop, blockFilter, fail, logKeys: newest, done, total, useless,
     });
   }
   const once = latestOnly ? (key) => newest.add(key) : () => true;
@@ -892,6 +909,10 @@ export async function scanLevelDbNewestFirst(files, {
   for (let i = 0; i < tables.length; i++) {
     const { f, level } = tables[i];
     if (shouldStop()) return false;
+    if (useless(tables[i])) {
+      done += f.size || 0;
+      continue;
+    }
     onProgress(done / total, `tabla ${i + 1} de ${tables.length}: ${f.name} (${sizeLabel(f.size)}, nivel ${level})`);
     try {
       readTable(await f.read(), (key, seq, value) => {

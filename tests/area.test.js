@@ -81,9 +81,11 @@ const cmp = (a, b) => {
 test('el filtro de bloques nunca salta un bloque con algo que interese', () => {
   let seed = 7;
   const rnd = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
+  for (const entities of [true, false])
   for (const raw of [null, { x: 0, z: 0, r: 40, dim: 0 }, { x: -1000, z: 300, r: 100, dim: 1 }, { x: 70000, z: -5000, r: 200, dim: 2 }]) {
     const area = makeArea(raw);
-    const filter = blockFilterFor(area);
+    const filter = blockFilterFor(area, entities);
+    const wanted = entities ? [49, 50] : [49];
     const c = area ? [Math.floor(area.x / 16), Math.floor(area.z / 16), Math.ceil(area.r / 16) + 3] : [0, 0, 6];
     const all = [];
     const want = [];
@@ -93,7 +95,7 @@ test('el filtro de bloques nunca salta un bloque con algo que interese', () => {
           for (const tag of [44, 47, 49, 50, 54]) {
             const k = key(cx, cz, dim, tag, tag === 47 ? [rnd(20)] : []);
             all.push(k);
-            if ((tag === 49 || tag === 50) && (!area || chunkInArea(area, dim, cx, cz))) want.push(k);
+            if (wanted.includes(tag) && (!area || chunkInArea(area, dim, cx, cz))) want.push(k);
           }
         }
       }
@@ -101,7 +103,7 @@ test('el filtro de bloques nunca salta un bloque con algo que interese', () => {
     for (const p of ['actorprefix\x00\x00\x00\x00\x00\x00\x00\x01', 'digp\x01\x00\x00\x00\x02\x00\x00\x00', 'player_server_abc', '~local_player']) {
       const k = Uint8Array.from(p, (ch) => ch.charCodeAt(0));
       all.push(k);
-      want.push(k);
+      if (entities || p[0] === 'p' || p[0] === '~') want.push(k);
     }
     all.sort(cmp);
     let skipped = 0;
@@ -116,4 +118,22 @@ test('el filtro de bloques nunca salta un bloque con algo que interese', () => {
     }
     assert.ok(skipped > 100, 'el filtro debería saltar bloques');
   }
+});
+
+test('sin entidades: lo mismo menos las entidades, y saltar bloques no cambia nada', async () => {
+  const f = await files();
+  const prefix = findWorlds(f.map((x) => x.path))[0];
+  for (const area of [null, { x: 0, z: 0, r: 300, dim: 0 }, { x: -100, z: 150, r: 500, dim: 1 }]) {
+    const all = await scanWorld(f, prefix, { area, skipBlocks: false });
+    const want = norm(all).filter((s) => !s.includes('"kind":"entity"'));
+    const slow = await scanWorld(f, prefix, { area, skipBlocks: false, entities: false });
+    const fast = await scanWorld(f, prefix, { area, entities: false });
+    assert.deepEqual(norm(slow), want);
+    assert.deepEqual(norm(fast), want);
+    assert.equal(fast.stats.entities, 0);
+    assert.deepEqual(fast.players, all.players);
+    assert.equal(fast.entities, false);
+  }
+  const all = await scanWorld(f, prefix, {});
+  assert.ok(all.stats.entities > 0, 'el mundo de prueba tiene entidades con objetos');
 });

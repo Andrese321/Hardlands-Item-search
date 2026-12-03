@@ -19,6 +19,11 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   círculo ni se descomprimen (se sabe por el índice de cada tabla). Con un radio de 100 bloques en
   un mundo de ~1500×1500 bloques, 32 ms en vez de 711 ms. Si casi todo el mundo cae dentro del
   círculo, tarda lo mismo que buscar en todo el mundo.
+  **Entidades** (objetos tirados en el suelo, mobs, vagonetas y barcas con cofre, burros, soportes
+  de armadura…): solo si se marca la casilla. Sin ella se buscan contenedores y jugadores (con su
+  cofre de ender), y las tablas de la base de datos que solo tienen entidades ni se leen: en mundos
+  de servidor hay millones (un mundo real de 8,6 GB tenía 2,2 millones de objetos tirados en el
+  suelo). Con 3 millones de entidades: 7 s en vez de 45 s.
   En el **Nether** hay una casilla para escribir coordenadas del mundo normal: se pasan al Nether
   dividiendo X, Z y el radio entre 8 (como los portales) y se muestra el resultado antes de abrir.
 
