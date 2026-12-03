@@ -12,6 +12,13 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
 - **Entidades:** objetos tirados en el suelo, vagonetas con cofre, burros/llamas con cofre, soportes de armadura, mobs con objetos…
 - Tiene botones para copiar las coordenadas o el comando `/tp`, incluido el del Nether y el End.
 - Filtros por tipo (contenedores / jugadores / entidades), por dimensión y por jugador.
+- **Buscar alrededor de un punto:** antes de abrir el mundo eliges X, Z, dimensión y un radio de
+  hasta **8000 bloques** (o todo el mundo). Solo se buscan los contenedores, entidades y jugadores
+  dentro del círculo y los resultados salen del más cercano al más lejano, con la distancia.
+  Es más rápido: la base de datos se lee por bloques y los que solo tienen chunks de fuera del
+  círculo ni se descomprimen (se sabe por el índice de cada tabla). Con un radio de 100 bloques en
+  un mundo de ~1500×1500 bloques, 32 ms en vez de 711 ms. Si casi todo el mundo cae dentro del
+  círculo, tarda lo mismo que buscar en todo el mundo.
 
 ## Borrar chunks (`chunks.html`)
 

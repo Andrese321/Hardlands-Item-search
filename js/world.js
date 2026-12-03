@@ -32,6 +32,191 @@ function isChunkTag(key) {
   return false;
 }
 
+// ---------------------------------------------------------------- zona de búsqueda
+
+export const MAX_RADIUS = 8000;
+
+/**
+ * Zona de búsqueda: círculo de radio `r` bloques alrededor de (x, z) en la
+ * dimensión `dim` (0 mundo normal, 1 Nether, 2 End). null = todo el mundo.
+ */
+export function makeArea(area) {
+  if (!area) return null;
+  const x = Math.round(Number(area.x));
+  const z = Math.round(Number(area.z));
+  const r = Math.round(Number(area.r));
+  const dim = Number(area.dim) || 0;
+  if (![x, z, r].every(Number.isFinite)) throw new Error('Coordenadas o radio no válidos.');
+  if (r < 1 || r > MAX_RADIUS) throw new Error(`El radio debe estar entre 1 y ${MAX_RADIUS} bloques.`);
+  if (![0, 1, 2].includes(dim)) throw new Error('Dimensión no válida.');
+  return { x, z, r, dim };
+}
+
+/** ¿Está el bloque (x, z) de la dimensión `dim` dentro de la zona? */
+export function inArea(area, dim, x, z) {
+  if (!area) return true;
+  if (dim !== area.dim || x == null || z == null) return false;
+  const dx = x + 0.5 - (area.x + 0.5);
+  const dz = z + 0.5 - (area.z + 0.5);
+  return dx * dx + dz * dz <= area.r * area.r;
+}
+
+/** ¿Toca el chunk (cx, cz) la zona? (distancia del centro del círculo al cuadrado del chunk) */
+export function chunkInArea(area, dim, cx, cz) {
+  if (!area) return true;
+  if (dim !== area.dim) return false;
+  const px = area.x + 0.5;
+  const pz = area.z + 0.5;
+  const nx = Math.max(cx * 16, Math.min(px, cx * 16 + 16));
+  const nz = Math.max(cz * 16, Math.min(pz, cz * 16 + 16));
+  return (nx - px) ** 2 + (nz - pz) ** 2 <= area.r * area.r;
+}
+
+/** Distancia en bloques (horizontal) desde el centro de la zona. */
+export function areaDistance(area, x, z) {
+  return Math.round(Math.hypot(x - area.x, z - area.z));
+}
+
+function chunkOfKey(key) {
+  return { cx: i32(key, 0), cz: i32(key, 4), dim: key.length === 13 ? i32(key, 8) : 0 };
+}
+
+/** Claves que interesan al buscador (opcionalmente solo las de la zona). */
+export function wantKeyIn(area) {
+  if (!area) return wantKey;
+  return (key) => {
+    if (isChunkTag(key)) {
+      const { cx, cz, dim } = chunkOfKey(key);
+      return chunkInArea(area, dim, cx, cz);
+    }
+    return wantKey(key);
+  };
+}
+
+// Prefijos de las claves que no son de chunks (ver wantKey).
+const OTHER_PREFIXES = [P_ACTOR, P_DIGP, P_PLAYER, P_LOCAL].map((p) => Uint8Array.from(p));
+
+function cmp(a, b) {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+}
+
+/** ¿Puede haber alguna clave que empiece por `p` entre lo y hi? */
+function rangeHasPrefix(lo, hi, p) {
+  if (cmp(hi, p) < 0) return false; // hi < p: todo el rango está antes
+  if (!lo) return true;
+  return cmp(lo.subarray(0, p.length), p) <= 0; // lo no está después de todas las claves «p…»
+}
+
+// Número sin signo cuyo orden es el de los 4 bytes little-endian de `v` (así
+// se ordenan las claves de LevelDB, byte a byte).
+const leOrder = (v) => (((v & 255) << 24) | (((v >>> 8) & 255) << 16) | (((v >>> 16) & 255) << 8) | ((v >>> 24) & 255)) >>> 0;
+// Los 4 primeros bytes de `key` desde `at` como número (rellenando con ceros).
+const beAt = (key, at) => (((key[at] ?? 0) << 24) | ((key[at + 1] ?? 0) << 16) | ((key[at + 2] ?? 0) << 8) | (key[at + 3] ?? 0)) >>> 0;
+
+/**
+ * Claves de contenedores y entidades de los chunks de la zona, en el orden de
+ * LevelDB, para poder preguntar «¿cuál es la primera clave de la zona ≥ k?»
+ * sin tener la lista entera (puede haber ~800 000 chunks con radio 8000).
+ */
+function areaKeys(area) {
+  const cmin = Math.floor((area.x - area.r) / 16);
+  const cmax = Math.floor((area.x + area.r) / 16);
+  const xs = [];
+  for (let cx = cmin; cx <= cmax; cx++) {
+    const zs = [];
+    for (let cz = Math.floor((area.z - area.r) / 16); cz <= Math.floor((area.z + area.r) / 16); cz++) {
+      if (chunkInArea(area, area.dim, cx, cz)) zs.push(leOrder(cz));
+    }
+    if (zs.length) xs.push({ cx, key: leOrder(cx), zs: Uint32Array.from(zs).sort() });
+  }
+  xs.sort((a, b) => a.key - b.key);
+  const suffixes = area.dim === 0
+    ? [[TAG_BLOCK_ENTITY], [TAG_ENTITY]]
+    : [[area.dim, 0, 0, 0, TAG_BLOCK_ENTITY], [area.dim, 0, 0, 0, TAG_ENTITY]];
+  const make = (xi, zi, si) => {
+    const out = new Uint8Array(8 + suffixes[si].length);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, xs[xi].key); // key = bytes little-endian leídos como big-endian
+    v.setUint32(4, xs[xi].zs[zi]);
+    out.set(suffixes[si], 8);
+    return out;
+  };
+  const firstGE = (arr, v, get = (i) => arr[i]) => {
+    let a = 0;
+    let b = arr.length;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (get(m) < v) a = m + 1;
+      else b = m;
+    }
+    return a;
+  };
+  /** Primera clave de la zona ≥ lo (null = no hay). */
+  return function next(lo) {
+    if (!xs.length) return null;
+    if (!lo) return make(0, 0, 0);
+    const lx = beAt(lo, 0);
+    let xi = firstGE(xs, lx, (i) => xs[i].key);
+    if (xi < xs.length && xs[xi].key === lx && lo.length > 4) {
+      const zs = xs[xi].zs;
+      const lz = beAt(lo, 4);
+      let zi = firstGE(zs, lz);
+      if (zi < zs.length && zs[zi] === lz && lo.length > 8) {
+        for (let si = 0; si < suffixes.length; si++) {
+          const k = make(xi, zi, si);
+          if (cmp(lo, k) <= 0) return k;
+        }
+        zi++;
+      }
+      if (zi < zs.length) return make(xi, zi, 0);
+      xi++;
+    }
+    return xi < xs.length ? make(xi, 0, 0) : null;
+  };
+}
+
+/**
+ * Filtro de bloques para el lector de LevelDB: decide, solo con el rango de
+ * claves del bloque (sin descomprimirlo), si puede contener algo que interese:
+ * contenedores y entidades de un chunk (de la zona, si la hay), entidades
+ * nuevas y jugadores. Con una zona se saltan todos los bloques que solo tienen
+ * chunks de fuera: cuanto más pequeña sea respecto al mundo, más rápido.
+ */
+export function blockFilterFor(area) {
+  const next = area ? areaKeys(area) : null;
+  const cand = new Uint8Array(13);
+  const inRange = (lo, hi, k) => (!lo || cmp(lo, k) <= 0) && cmp(k, hi) <= 0;
+  return (lo, hi) => {
+    for (const p of OTHER_PREFIXES) if (rangeHasPrefix(lo, hi, p)) return true;
+    if (next) {
+      const k = next(lo);
+      return !!k && cmp(k, hi) <= 0;
+    }
+    if (!lo || lo.length < 8 || hi.length < 8) return true;
+    for (let i = 0; i < 8; i++) if (lo[i] !== hi[i]) return true; // abarca varios chunks
+    // Todas las claves del bloque son del mismo chunk (mismos 8 primeros bytes):
+    // las únicas que interesan son X Z 49|50 y X Z dim 49|50 (Nether y End).
+    cand.set(lo.subarray(0, 8));
+    for (const dim of [0, 1, 2]) {
+      let k;
+      if (dim === 0) {
+        k = cand.subarray(0, 9);
+      } else {
+        cand[8] = dim;
+        cand[9] = cand[10] = cand[11] = 0;
+        k = cand;
+      }
+      for (const tag of [TAG_BLOCK_ENTITY, TAG_ENTITY]) {
+        k[k.length - 1] = tag;
+        if (inRange(lo, hi, k)) return true;
+      }
+    }
+    return false;
+  };
+}
+
 export function wantKey(key) {
   if (isChunkTag(key)) return true;
   const c = key[0];
@@ -132,7 +317,8 @@ export function findWorlds(paths) {
  * @param files Array<{path, size, read()}> rutas relativas (con "/").
  * @param prefix carpeta del mundo dentro de `files` ('' si está en la raíz).
  */
-export async function scanWorld(files, prefix = '', { onProgress = () => {}, onStatus = () => {} } = {}) {
+export async function scanWorld(files, prefix = '', { onProgress = () => {}, onStatus = () => {}, area = null, skipBlocks = true } = {}) {
+  area = makeArea(area);
   const dbPrefix = prefix + 'db/';
   const dbFiles = files
     .filter((f) => f.path.startsWith(dbPrefix) && !f.path.slice(dbPrefix.length).includes('/'))
@@ -152,7 +338,8 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
 
   onStatus('Leyendo la base de datos del mundo…');
   const { entries, warnings } = await readLevelDb(dbFiles, {
-    wantKey,
+    wantKey: wantKeyIn(area),
+    blockFilter: skipBlocks ? blockFilterFor(area) : null,
     onProgress: (p) => onProgress(p * 0.9),
   });
 
@@ -193,6 +380,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
     if (!nbt || typeof nbt !== 'object') return;
     const type = typeof nbt.identifier === 'string' ? nbt.identifier : 'desconocida';
     const pos = floorPos(nbt.Pos);
+    if (area && !inArea(area, dim, pos?.[0], pos?.[2])) return;
     let found = 0;
     const base = { kind: 'entity', type, dim, x: pos?.[0], y: pos?.[1], z: pos?.[2] };
     if (typeof nbt.CustomName === 'string' && nbt.CustomName) base.label = nbt.CustomName;
@@ -222,10 +410,11 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
           for (const be of list) {
             if (!be || typeof be !== 'object') continue;
             const type = typeof be.id === 'string' ? be.id : 'Bloque';
-            if (be.LootTable && !(Array.isArray(be.Items) && be.Items.length)) stats.lootChests++;
             const x = num(be.x);
             const y = num(be.y);
             const z = num(be.z);
+            if (area && !inArea(area, dim, x, z)) continue;
+            if (be.LootTable && !(Array.isArray(be.Items) && be.Items.length)) stats.lootChests++;
             const base = { kind: 'container', type, dim, x, y, z };
             if (typeof be.CustomName === 'string' && be.CustomName) base.label = be.CustomName;
             let found = 0;
@@ -256,6 +445,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
           stacks: 0,
           total: 0,
         };
+        if (area && !inArea(area, dim, player.x, player.z)) continue;
         players.push(player);
         stats.players++;
         collectItems(nbt, (info, via, section) => {
@@ -278,6 +468,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   return {
     version: 1,
     worldName,
+    area,
     scannedAt: Date.now(),
     items,
     locations,

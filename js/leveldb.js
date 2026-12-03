@@ -309,7 +309,12 @@ function decodeHandle(bytes, pos = 0) {
   return [[offset, size], pos];
 }
 
-export function readTable(file, cb) {
+/**
+ * Lee una tabla .ldb. Si se da `blockFilter(lo, hi)`, solo se descomprimen los
+ * bloques de datos cuyo rango de claves [lo, hi] (sacado del índice, sin
+ * descomprimir el bloque) le interese; `lo` es null en el primer bloque.
+ */
+export function readTable(file, cb, blockFilter = null) {
   if (file.length < 48) throw new Error('LevelDB: tabla demasiado pequeña');
   const footer = file.subarray(file.length - 48);
   for (let i = 0; i < 8; i++) {
@@ -319,7 +324,14 @@ export function readTable(file, cb) {
   [, p] = decodeHandle(footer, p); // metaindex
   const [indexHandle] = decodeHandle(footer, p);
   const index = readBlock(file, indexHandle);
-  for (const [, handleBytes] of blockEntries(index)) {
+  let lo = null;
+  for (const [sep, handleBytes] of blockEntries(index)) {
+    // El separador del índice es ≥ que todas las claves del bloque y < que las
+    // del siguiente (clave interna: clave + 8 bytes de secuencia y tipo).
+    const hi = sep.length >= 8 ? sep.subarray(0, sep.length - 8) : null;
+    const skip = blockFilter && hi && !blockFilter(lo, hi);
+    lo = hi;
+    if (skip) continue;
     const [handle] = decodeHandle(handleBytes);
     const block = readBlock(file, handle);
     for (const [ikey, value] of blockEntries(block)) {
@@ -350,7 +362,7 @@ function fileNumber(name) {
  * @param {Array<{name:string,size:number,read:()=>Promise<Uint8Array>}>} files
  *        ficheros de la carpeta db/ (solo el nombre, sin ruta)
  */
-export async function scanLevelDb(files, { onEntry, onProgress = () => {}, strict = false } = {}) {
+export async function scanLevelDb(files, { onEntry, onProgress = () => {}, strict = false, blockFilter = null } = {}) {
   const byName = new Map(files.map((f) => [f.name, f]));
   let manifest = null;
   const warnings = [];
@@ -409,7 +421,7 @@ export async function scanLevelDb(files, { onEntry, onProgress = () => {}, stric
 
   for (const f of tables) {
     try {
-      readTable(await f.read(), cb);
+      readTable(await f.read(), cb, blockFilter);
     } catch (e) {
       failed++;
       fail(`No se pudo leer ${f.name}: ${e.message}`);
@@ -443,7 +455,7 @@ export async function scanLevelDb(files, { onEntry, onProgress = () => {}, stric
  * Lee la base de datos y devuelve Map<claveComoTexto, Uint8Array> con los
  * valores actuales de las claves que acepte `wantKey(keyBytes)`.
  */
-export async function readLevelDb(files, { wantKey = () => true, onProgress = () => {} } = {}) {
+export async function readLevelDb(files, { wantKey = () => true, onProgress = () => {}, blockFilter = null } = {}) {
   const entries = new Map();
   const onEntry = (key, seq, value) => {
     if (!wantKey(key)) return;
@@ -452,7 +464,7 @@ export async function readLevelDb(files, { wantKey = () => true, onProgress = ()
     if (prev && prev.seq > seq) return;
     entries.set(k, { seq, value: value ? value.slice() : null });
   };
-  const { warnings } = await scanLevelDb(files, { onEntry, onProgress });
+  const { warnings } = await scanLevelDb(files, { onEntry, onProgress, blockFilter });
   const result = new Map();
   for (const [k, { value }] of entries) if (value) result.set(k, value);
   return { entries: result, warnings };

@@ -32,6 +32,21 @@
       <div class="card">
         <h2>Abre el mundo</h2>
         <p class="muted">Elige el archivo del mundo. Se lee <strong>solo en tu dispositivo</strong>: no se sube a ningún sitio y no se modifica.</p>
+        <div class="area-box">
+          <strong>¿Dónde buscar?</strong>
+          <label class="radio"><input type="radio" name="area" value="all" checked><span>En <strong>todo el mundo</strong></span></label>
+          <label class="radio"><input type="radio" name="area" value="point"><span><strong>Alrededor de un punto</strong> (radio de hasta 8000 bloques): más rápido en mundos grandes</span></label>
+          <div id="area-fields" hidden>
+            <div class="grid4">
+              <label>X<input id="area-x" type="number" inputmode="numeric" step="1" value="0"></label>
+              <label>Z<input id="area-z" type="number" inputmode="numeric" step="1" value="0"></label>
+              <label class="span2">Radio (bloques)<input id="area-r" type="number" inputmode="numeric" min="1" max="8000" step="1" value="1000"></label>
+              <label class="span4">Dimensión<select id="area-dim"><option value="0">Mundo normal</option><option value="1">Nether</option><option value="2">End</option></select></label>
+            </div>
+            <p class="small muted">Solo se buscan los cofres, shulkers, entidades y jugadores dentro del círculo. Las partes del mundo que quedan fuera ni se descomprimen, así que cuanto más pequeño es el círculo respecto al mundo, más rápido va.</p>
+            <p id="area-error" class="small area-error" hidden></p>
+          </div>
+        </div>
         <label class="btn primary file-btn">
           <input id="input-zip" type="file" accept=".mcworld,.zip,.tar,.gz,.tgz,application/gzip,application/x-gzip,application/x-tar,application/x-compressed-tar,application/zip,application/octet-stream">
           Abrir archivo .mcworld, .zip o .tar.gz
@@ -40,7 +55,7 @@
           <input id="input-folder" type="file" webkitdirectory directory multiple>
           Abrir carpeta del mundo
         </label>
-        <p class="small muted size-hint">📱 En el móvil va bien con mundos de hasta 1 GB aproximadamente (mejor en .mcworld o .zip). Si el tuyo es más grande, usa un ordenador: esta misma web funciona en Chrome o Edge.</p>
+        <p class="small muted size-hint">📱 También funciona en el móvil con mundos grandes (9 GB o más): solo necesita tiempo y espacio libre (un .tar.gz se descomprime en el almacenamiento). La app te dice cuánto antes de empezar.</p>
         <div id="cached" class="cached" hidden>
           <p class="muted">Último mundo escaneado:</p>
           <button id="btn-cached" class="btn"></button>
@@ -84,6 +99,7 @@
         <div>
           <strong id="world-name"></strong>
           <span id="world-stats" class="muted small"></span>
+          <p id="area-note" class="small area-note" hidden></p>
         </div>
         <button id="btn-change" class="btn small">Cambiar mundo</button>
       </div>

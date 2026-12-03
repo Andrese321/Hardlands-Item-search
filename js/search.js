@@ -225,5 +225,12 @@ export function groupByPlace(index, records) {
     p.count += it.count;
     p.items.push(it);
   }
-  return [...places.values()].sort((a, b) => b.count - a.count);
+  const list = [...places.values()];
+  // Búsqueda alrededor de un punto: primero lo más cercano.
+  const a = index.area;
+  if (a) {
+    const d = (p) => (p.loc.x == null ? Infinity : Math.hypot(p.loc.x - a.x, p.loc.z - a.z));
+    return list.sort((p, q) => d(p) - d(q) || q.count - p.count);
+  }
+  return list.sort((p, q) => q.count - p.count);
 }

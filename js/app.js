@@ -116,21 +116,95 @@ function chooseWorld(worlds) {
   );
 }
 
+// ---------------------------------------------------------------- zona de búsqueda
+
+const AREA_KEY = 'hardlands-zona';
+const MAX_RADIUS = 8000; // igual que en world.js
+
+function areaMode() {
+  return document.querySelector('input[name=area]:checked')?.value || 'all';
+}
+
+/** Zona elegida (null = todo el mundo) o undefined si los datos no son válidos. */
+function readArea() {
+  const err = $('area-error');
+  err.hidden = true;
+  if (areaMode() !== 'point') return null;
+  const nums = ['area-x', 'area-z', 'area-r'].map((id) => $(id).value.trim());
+  const [x, z, r] = nums.map(Number);
+  let msg = '';
+  if (nums.some((v) => v === '') || ![x, z, r].every(Number.isInteger)) msg = 'Escribe X, Z y el radio como números enteros.';
+  else if (r < 1 || r > MAX_RADIUS) msg = `El radio debe estar entre 1 y ${fmt.format(MAX_RADIUS)} bloques.`;
+  else if (Math.abs(x) > 30000000 || Math.abs(z) > 30000000) msg = 'Esas coordenadas están fuera del mundo.';
+  if (msg) {
+    err.textContent = msg;
+    err.hidden = false;
+    err.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return undefined;
+  }
+  return { x, z, r, dim: Number($('area-dim').value) };
+}
+
+function saveArea() {
+  try {
+    localStorage.setItem(AREA_KEY, JSON.stringify({
+      mode: areaMode(), x: $('area-x').value, z: $('area-z').value, r: $('area-r').value, dim: $('area-dim').value,
+    }));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+function syncArea() {
+  $('area-fields').hidden = areaMode() !== 'point';
+  $('area-error').hidden = true;
+}
+
+function restoreArea() {
+  try {
+    const a = JSON.parse(localStorage.getItem(AREA_KEY) || 'null');
+    if (a) {
+      for (const id of ['x', 'z', 'r', 'dim']) if (a[id] != null && a[id] !== '') $('area-' + id).value = a[id];
+      const radio = document.querySelector(`input[name=area][value=${a.mode === 'point' ? 'point' : 'all'}]`);
+      if (radio) radio.checked = true;
+    }
+  } catch {
+    /* sin almacenamiento */
+  }
+  syncArea();
+}
+
+for (const r of document.querySelectorAll('input[name=area]')) {
+  r.addEventListener('change', () => {
+    syncArea();
+    saveArea();
+  });
+}
+for (const id of ['area-x', 'area-z', 'area-r', 'area-dim']) $(id).addEventListener('change', saveArea);
+
+function areaText(a) {
+  return `radio de ${fmt.format(a.r)} bloques alrededor de X ${a.x} · Z ${a.z} (${dimName(a.dim)})`;
+}
+
 $('input-zip').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
+  const area = readArea();
+  if (area === undefined) return;
   if (!file || !(await checkBeforeOpen(file.size, { tar: looksLikeTar(file.name), tool: 'items' }))) return;
   markStart(`«${file.name}»`, file.size);
-  beginScan({ type: 'open', zip: file });
+  beginScan({ type: 'open', zip: file, area });
 });
 
 $('input-folder').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
+  const area = readArea();
+  if (area === undefined) return;
   const size = files.reduce((s, f) => s + f.size, 0);
   if (!files.length || !(await checkBeforeOpen(size, { tool: 'items' }))) return;
   markStart('la carpeta del mundo', size);
-  beginScan({ type: 'open', files });
+  beginScan({ type: 'open', files, area });
 });
 
 $('btn-error').addEventListener('click', () => {
@@ -156,6 +230,9 @@ async function onIndex(index, fresh) {
   $('world-stats').textContent =
     `${fmt.format(s.total)} objetos · ${fmt.format(s.containers)} contenedores · ` +
     `${fmt.format(s.players)} jugadores · escaneado ${new Date(index.scannedAt).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}`;
+  const an = $('area-note');
+  an.hidden = !index.area;
+  if (index.area) an.textContent = `📍 Solo la zona: ${areaText(index.area)}. Los resultados van del más cercano al más lejano.`;
 
   const notes = [...index.warnings];
   if (s.lootChests) {
@@ -180,7 +257,8 @@ async function refreshCached() {
     if (!cached) return;
     $('cached').hidden = false;
     const b = $('btn-cached');
-    b.textContent = `${cached.worldName} · ${new Date(cached.scannedAt).toLocaleDateString('es-ES')}`;
+    b.textContent = `${cached.worldName} · ${new Date(cached.scannedAt).toLocaleDateString('es-ES')}` +
+      (cached.area ? ` · radio ${fmt.format(cached.area.r)} en X ${cached.area.x} Z ${cached.area.z}` : '');
     b.onclick = () => onIndex(cached, false);
   } catch {
     /* sin caché */
@@ -247,6 +325,8 @@ function renderPlace(place) {
   } else {
     detail.push(coords(loc) ?? 'Posición desconocida', ` · ${dimName(loc.dim)}`);
   }
+  const area = state.index.area;
+  if (area && loc.x != null) detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(Math.hypot(loc.x - area.x, loc.z - area.z)))} bloques del punto`));
   if (via.length) {
     detail.push(h('br'), 'Dentro de: ' + via.map((id) => itemLabel(id, state.names)).join(' → '));
   }
@@ -437,6 +517,7 @@ async function init() {
     /* sin traducciones: se usarán los nombres en inglés */
   }
   checkPreviousCrash();
+  restoreArea();
   refreshCached();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});

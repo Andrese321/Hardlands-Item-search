@@ -530,3 +530,11 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
 .cmd-alt summary { cursor: pointer; color: var(--muted); }
 .inject-list .name-hint { display: block; font-size: 0.8rem; margin-top: 2px; }
 .inject-list .name-hint .linklike { font-size: 0.8rem; }
+
+/* zona de búsqueda (buscador de objetos) */
+.area-box { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.area-box .radio { padding: 6px 0; }
+.area-box select { width: 100%; min-height: 40px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.area-error { color: var(--error); font-weight: 600; }
+.area-note { margin: 6px 0 0; }
+.dist { color: var(--muted); }
