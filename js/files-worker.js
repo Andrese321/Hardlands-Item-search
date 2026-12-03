@@ -28,7 +28,7 @@ async function open(data) {
         const pct = Math.floor(p * 100);
         if (pct === lastPct) return;
         lastPct = pct;
-        status(`Descomprimiendo el archivo… ${pct} %`);
+        status(`Descomprimiendo al almacenamiento del dispositivo… ${pct} %`);
         postMessage({ type: 'progress', value: p });
       },
     });

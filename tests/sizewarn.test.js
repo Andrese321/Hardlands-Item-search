@@ -6,37 +6,48 @@ const MB = 1024 * 1024;
 const GB = 1024 * MB;
 const level = (size, opts) => sizeAdvice(size, opts)?.level ?? null;
 
-test('niveles de aviso en el móvil', () => {
+test('niveles de aviso en el móvil: según el tiempo', () => {
   const m = { mobile: true, tool: 'items' };
   assert.equal(level(100 * MB, m), null);
-  assert.equal(level(600 * MB, m), 'info');
-  assert.equal(level(2 * GB, m), 'warn');
-  assert.equal(level(9 * GB, m), 'danger');
-  // un .tar.gz avisa antes: hay que descomprimirlo entero
-  assert.equal(level(300 * MB, { ...m, tar: true }), 'info');
-  assert.equal(level(700 * MB, { ...m, tar: true }), 'warn');
-  assert.equal(level(2 * GB, { ...m, tar: true }), 'danger');
+  assert.equal(level(2 * GB, m), 'info');
+  assert.equal(level(9 * GB, m), 'warn');
+  // un .tar.gz tarda más (hay que descomprimirlo), pero ya no es «peligroso»: va al almacenamiento
+  assert.equal(level(9 * GB, { ...m, tar: true }), 'warn');
 });
 
-test('en un ordenador los límites son más altos', () => {
+test('en un ordenador solo informa del tiempo', () => {
   const d = { mobile: false, tool: 'items' };
   assert.equal(level(1 * GB, d), null);
-  assert.equal(level(9 * GB, d), 'warn');
-  assert.equal(level(20 * GB, d), 'danger');
+  assert.equal(level(9 * GB, d), 'info');
+  assert.equal(level(20 * GB, { ...d, tar: true }), 'info');
 });
 
-test('textos: memoria, tiempo, espacio libre y recomendación de ordenador', () => {
-  const a = sizeAdvice(9 * GB, { mobile: true, tool: 'chunks' });
-  const all = a.lines.join(' ');
-  assert.match(a.title, /demasiado grande para el móvil/);
-  assert.match(all, /MUY PROBABLE QUE NO FUNCIONE/);
-  assert.match(all, /9,0 GB libres/);
-  assert.match(all, /ordenador/);
-  assert.match(all, /minutos|hora/);
-  assert.match(sizeAdvice(2 * GB, { mobile: true, tar: true }).lines.join(' '), /\.zip/);
-  // «Semilla» con .zip solo lee el level.dat: sin aviso
+test('espacio libre: no cabe al descomprimir → peligro; no cabe la copia → aviso', () => {
+  const m = { mobile: true, tool: 'chunks', tar: true };
+  const noSpace = sizeAdvice(9 * GB, { ...m, free: 5 * GB });
+  assert.equal(noSpace.level, 'danger');
+  assert.match(noSpace.title, /espacio/);
+  assert.match(noSpace.lines.join(' '), /10,3 GB libres.*5,0 GB/);
+  // cabe el .tar.gz descomprimido pero no el mundo modificado
+  const tight = sizeAdvice(9 * GB, { ...m, free: 12 * GB });
+  assert.equal(tight.level, 'warn');
+  assert.match(tight.lines.join(' '), /otros 9,0 GB libres, y ahora no los hay/);
+  // de sobra
+  const ok = sizeAdvice(9 * GB, { ...m, free: 40 * GB }).lines.join(' ');
+  assert.match(ok, /almacenamiento del dispositivo \(no en la memoria\)/);
+  assert.match(ok, /minutos|hora/);
+  assert.match(ok, /enchufado/);
+});
+
+test('navegador sin almacenamiento (OPFS): un .tar.gz grande es peligroso', () => {
+  assert.equal(level(2 * GB, { mobile: true, tar: true, disk: false }), 'danger');
+  assert.match(sizeAdvice(2 * GB, { mobile: true, tar: true, disk: false }).lines.join(' '), /\.zip/);
+  assert.equal(level(2 * GB, { mobile: true, tar: false, disk: false }), 'info');
+});
+
+test('«Semilla» solo lee el level.dat: sin aviso', () => {
   assert.equal(sizeAdvice(9 * GB, { mobile: true, tool: 'seed' }), null);
-  assert.equal(level(9 * GB, { mobile: true, tool: 'seed', tar: true }), 'danger');
+  assert.equal(sizeAdvice(9 * GB, { mobile: true, tool: 'seed', tar: true, free: 1 * GB }), null);
 });
 
 test('utilidades', () => {

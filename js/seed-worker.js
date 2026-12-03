@@ -35,7 +35,9 @@ async function levelDatFrom(data) {
     return readLevelDat(new Uint8Array(await data.zip.arrayBuffer()));
   }
   if (data.zip) {
-    const arc = await openArchive(data.zip);
+    // Solo hace falta el level.dat: en un .tar.gz se deja de leer al encontrarlo.
+    const isLevelDat = (n) => /(^|\/)level\.dat$/.test(n);
+    const arc = await openArchive(data.zip, { want: isLevelDat, stopWhen: (found) => found.length > 0 });
     candidates = arc.entries
       .filter((e) => /(^|\/)level\.dat$/.test(e.name))
       .map((e) => ({ path: e.name, read: () => arc.read(e) }));

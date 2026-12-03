@@ -4,7 +4,7 @@
 // estructuras» y «Meter estructuras».
 
 import { writeBatch, encodeLog, logRecords } from './leveldb.js';
-import { buildZip, storedEntry } from './zip.js';
+import { buildZip, storedEntry, crc32Blob } from './zip.js';
 
 /**
  * Fichero .log con los cambios, en lotes para no crear uno gigante.
@@ -81,12 +81,20 @@ export async function buildWorldWithChanges(source, prefix, scan, records, { ski
       originals.push({ ...e, data: await source.zip.raw(e) });
     }
   } else {
-    let i = 0;
-    for (const { path, file } of source.files) {
+    // Carpeta o .tar.gz descomprimido: solo los ficheros del mundo (en una copia de
+    // un hosting puede haber muchos más). El CRC se calcula leyendo cada fichero por
+    // partes, así que vale para mundos de varios GB.
+    const files = source.files.filter((f) => f.path.startsWith(prefix) && !skipPaths.has(f.path));
+    const total = files.reduce((s, f) => s + f.file.size, 0) || 1;
+    let done = 0;
+    for (const { path, file } of files) {
       if (path === logPath) throw new Error('Conflicto de nombres al crear el registro de borrado.');
-      onProgress(++i / source.files.length);
-      if (skipPaths.has(path)) continue;
-      const e = storedEntry(path, new Uint8Array(await file.arrayBuffer()));
+      const e = storedEntry(path, new Uint8Array(0));
+      e.crc = await crc32Blob(file, (n) => {
+        done += n;
+        onProgress(done / total);
+      });
+      e.size = e.compSize = file.size;
       e.data = file; // el navegador lee el File al guardar, sin duplicarlo en memoria
       originals.push(e);
     }

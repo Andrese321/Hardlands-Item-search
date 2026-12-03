@@ -121,22 +121,22 @@ function open(message, name) {
   startWorker().postMessage(message);
 }
 
-$('input-zip').addEventListener('change', (e) => {
+$('input-zip').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
-  if (!f || !checkBeforeOpen(f.size, { tar: looksLikeTar(f.name), tool: 'chunks' })) return;
+  if (!f || !(await checkBeforeOpen(f.size, { tar: looksLikeTar(f.name), tool: 'chunks' }))) return;
   state.fileSize = f.size;
   markStart(`«${f.name}»`, f.size);
   open({ type: 'open', zip: f }, f.name);
 });
 
-$('input-folder').addEventListener('change', (e) => {
+$('input-folder').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
   if (!files.length) return;
   const root = (files[0].webkitRelativePath || '').split('/')[0] || 'mundo';
   const size = files.reduce((s, f) => s + f.size, 0);
-  if (!checkBeforeOpen(size, { tool: 'chunks' })) return;
+  if (!(await checkBeforeOpen(size, { tool: 'chunks' }))) return;
   state.fileSize = size;
   markStart('la carpeta del mundo', size);
   open({ type: 'open', files }, root + '.zip');
@@ -174,6 +174,11 @@ function onAnalyzed(data) {
     state.exists[d] = set;
   }
   state.firstCorner = null;
+  // Mundo enorme en el móvil: la vista satélite no se carga sola (tarda y gasta
+  // memoria); se puede activar en «Vista» cuando se quiera.
+  const total = Object.values(data.dims).reduce((n, a) => n + a.length / 4, 0);
+  const huge = isMobile() ? total > 150000 || (state.fileSize || 0) > 3 * 1024 ** 3 : total > 1500000;
+  state.viewMode = huge ? { 0: 'grid', 1: 'grid', 2: 'grid' } : { 0: 'top', 1: 'slice', 2: 'top' };
   $('world-name').textContent = data.worldName;
   const counts = Object.entries(data.dims).map(([d, a]) => `${DIMENSIONS[d] ?? d}: ${fmt.format(a.length / 4)}`);
   $('world-stats').textContent = 'Chunks generados · ' + (counts.join(' · ') || 'ninguno');
@@ -188,6 +193,10 @@ function onAnalyzed(data) {
   renderZones();
   updateSummary();
   requestTerrain();
+  if (huge) {
+    $('sat-note').hidden = false;
+    $('sat-note').textContent = `Mundo enorme (${fmt.format(total)} chunks): la vista satélite no se carga sola para ir más rápido. Si la quieres, elígela en el menú de vista (puede tardar varios minutos${isMobile() ? ' en el móvil' : ''}); la cuadrícula sirve igual para elegir qué borrar.`;
+  }
 }
 
 // ---------------------------------------------------------------- selección

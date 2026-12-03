@@ -1,9 +1,9 @@
 // Avisos según el tamaño del archivo del mundo.
 //
-// En el móvil el navegador tiene poca memoria y un procesador más lento: un
-// mundo de varios GB puede tardar muchísimo o hacer que la página se cierre.
-// Este módulo calcula el aviso, lo muestra bien visible y recuerda si la
-// página se cerró a mitad de un archivo grande (casi siempre por memoria).
+// Un mundo de varios GB tarda bastante en el móvil y necesita espacio libre
+// (los .tar.gz se descomprimen al almacenamiento). Este módulo calcula el
+// aviso, lo muestra bien visible y recuerda si la página se cerró a mitad de
+// un archivo grande.
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -31,52 +31,68 @@ function minutesText(seconds) {
 
 /**
  * Calcula el aviso para un archivo.
+ *
+ * Los .zip se leen por partes y los .tar.gz se descomprimen al almacenamiento
+ * del dispositivo (no a la memoria), así que lo que limita es el TIEMPO y el
+ * ESPACIO LIBRE, no la memoria.
+ *
  * @param size bytes del archivo (o de la carpeta)
- * @param opts.tar si es .tar.gz/.tar (hay que descomprimirlo entero en el navegador)
- * @param opts.tool 'items' | 'chunks' | 'files' | 'seed'
+ * @param opts.tar   si es .tar.gz/.tar (hay que descomprimirlo entero)
+ * @param opts.tool  'items' | 'chunks' | 'files' | 'seed'
  * @param opts.mobile si es un móvil (por defecto se detecta)
+ * @param opts.disk  si el navegador puede descomprimir al almacenamiento (OPFS)
+ * @param opts.free  bytes libres que puede usar el navegador (null = no se sabe)
  * @returns null o { level: 'info'|'warn'|'danger', title, lines: [] }
  */
-export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobile() } = {}) {
-  // En «Semilla» un .zip solo necesita el level.dat: el tamaño da igual.
-  if (tool === 'seed' && !tar) return null;
-  const limits = mobile
-    ? (tar ? [200 * MB, 500 * MB, 1.5 * GB] : [500 * MB, 1.5 * GB, 4 * GB])
-    : (tar ? [1 * GB, 3 * GB, 8 * GB] : [2 * GB, 6 * GB, 16 * GB]);
-  const level = size >= limits[2] ? 'danger' : size >= limits[1] ? 'warn' : size >= limits[0] ? 'info' : null;
+export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobile(), disk = true, free = null } = {}) {
+  // «Semilla» solo lee el level.dat (en un .tar.gz deja de leer al encontrarlo).
+  if (tool === 'seed') return null;
+  const lines = [];
+  const where = mobile ? 'en el móvil' : 'en este ordenador';
+
+  // Espacio: descomprimir el .tar.gz + (si se modifica el mundo) el mundo nuevo para descargar.
+  const unpack = tar ? size * 1.15 : 0;
+  const output = tool === 'chunks' || tool === 'files' ? size : 0;
+  if (tar && !disk && size > (mobile ? 500 * MB : 3 * GB)) {
+    return {
+      level: 'danger',
+      title: '⚠️ Este navegador no puede con un .tar.gz tan grande',
+      lines: [
+        `Para abrir un .tar.gz de ${sizeText(size)} la app lo descomprime en el almacenamiento del dispositivo, pero este navegador no lo permite y tendría que hacerlo en la memoria: casi seguro se cerrará.`,
+        'Actualiza Chrome (o usa Chrome en vez de otro navegador), o descarga la copia en .zip.',
+      ],
+    };
+  }
+  if (free != null && unpack > free) {
+    return {
+      level: 'danger',
+      title: '⚠️ No hay espacio suficiente',
+      lines: [
+        `Para descomprimir este .tar.gz hacen falta unos ${sizeText(unpack)} libres y solo quedan ${sizeText(free)} para el navegador.`,
+        'Libera espacio en el dispositivo (fotos, vídeos, apps…) y vuelve a intentarlo.',
+      ],
+    };
+  }
+
+  // Tiempo aproximado (medido): descomprimir ~40 MB/s en el móvil, leer el mundo ~12 MB/s.
+  const speed = (mobile ? 12 : 40) * MB;
+  const unzipSpeed = (mobile ? 40 : 150) * MB;
+  const seconds = (tar ? size / unzipSpeed : 0) + size / speed;
+  const minutes = seconds / 60;
+  const level = (free != null && unpack + output > free) || (mobile && minutes >= 10) ? 'warn' : minutes >= 2 ? 'info' : null;
   if (!level) return null;
 
-  const speed = (mobile ? 12 : 40) * MB; // bytes por segundo, medido aproximado
-  const passes = tool === 'chunks' ? 2 : 1; // chunks: analizar + vista satélite
-  const time = minutesText((size / speed) * passes);
-  const where = mobile ? 'en el móvil' : 'en este ordenador';
-  const lines = [];
-
-  if (level === 'danger') {
-    lines.push(mobile
-      ? `Con un archivo de ${sizeText(size)}, en el móvil es MUY PROBABLE QUE NO FUNCIONE: el navegador puede quedarse sin memoria y cerrar la página sin avisar.`
-      : `Con un archivo de ${sizeText(size)} puede que el navegador se quede sin memoria y cierre la página.`);
-  } else if (level === 'warn') {
-    lines.push(mobile
-      ? `Es un mundo grande (${sizeText(size)}). En el móvil puede tardar mucho o cerrarse la página por falta de memoria.`
-      : `Es un mundo grande (${sizeText(size)}): tardará un buen rato.`);
-  } else {
-    lines.push(`Mundo grande (${sizeText(size)}): puede tardar ${time} ${where}.`);
-  }
-  if (level !== 'info') lines.push(`Tiempo aproximado ${where}: ${time}. No cierres la página ni cambies de app mientras tanto.`);
-  if (tar) {
-    lines.push('Los .tar.gz hay que descomprimirlos enteros dentro del navegador, lo que gasta mucha más memoria. Si puedes, descarga la copia en .zip: la app la lee por partes.');
-  }
-  if ((tool === 'chunks' || tool === 'files') && level !== 'info') {
-    lines.push(`Para descargar el mundo modificado necesitarás otros ${sizeText(size)} libres (y Minecraft necesita espacio parecido al importarlo).`);
+  lines.push(`Mundo grande (${sizeText(size)}): tardará ${minutesText(seconds)} ${where}${tool === 'chunks' ? ' en analizarlo (y la vista satélite, si la cargas, otro rato parecido)' : ''}.`);
+  if (tar) lines.push(`El .tar.gz se descomprime en el almacenamiento del dispositivo (no en la memoria): ocupará unos ${sizeText(unpack)} mientras uses la app y se borra solo después.`);
+  if (output) {
+    lines.push(free != null && unpack + output > free
+      ? `⚠️ Para descargar el mundo modificado harán falta otros ${sizeText(output)} libres, y ahora no los hay: libera espacio antes de crearlo.`
+      : `Para descargar el mundo modificado necesitarás otros ${sizeText(output)} libres.`);
   }
   if (mobile && level !== 'info') {
-    lines.push('Para mundos así es mucho mejor usar un ordenador: abre esta misma web en Chrome o Edge.');
+    lines.push('Deja el móvil enchufado y la app abierta en primer plano (la pantalla no se apagará sola). Si cambias de app, Android puede pausarla o cerrarla.');
   }
-  const title = level === 'danger'
-    ? (mobile ? '⚠️ Archivo demasiado grande para el móvil' : '⚠️ Archivo muy grande')
-    : level === 'warn' ? '⚠️ Archivo grande' : 'Archivo grande';
-  return { level, title, lines };
+  return { level, title: level === 'warn' ? '⚠️ Mundo grande: tardará un rato' : 'Mundo grande', lines };
 }
 
 // ---------------------------------------------------------------- aviso en la página
@@ -118,11 +134,20 @@ export function showSizeAlert(advice) {
 }
 
 /**
- * Antes de abrir un archivo: calcula el aviso, lo muestra y, si el riesgo es
- * alto, pide confirmación. Devuelve false si el usuario prefiere no seguir.
+ * Antes de abrir un archivo: calcula el aviso (con el espacio libre real), lo
+ * muestra y, si hay un problema serio, pide confirmación. Devuelve false si el
+ * usuario prefiere no seguir.
  */
-export function checkBeforeOpen(size, opts) {
-  const advice = sizeAdvice(size, opts);
+export async function checkBeforeOpen(size, opts = {}) {
+  let free = null;
+  try {
+    const est = await navigator.storage.estimate();
+    if (est.quota) free = est.quota - (est.usage || 0);
+  } catch {
+    // no se sabe
+  }
+  const disk = typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
+  const advice = sizeAdvice(size, { ...opts, free, disk });
   showSizeAlert(advice);
   if (advice?.level === 'danger') {
     return window.confirm(`${advice.title}\n\n${advice.lines.join('\n\n')}\n\n¿Intentarlo de todos modos?`);
@@ -139,9 +164,27 @@ export function looksLikeTar(name) {
 
 const KEY = 'hardlands-procesando';
 
+// Mantiene la pantalla encendida durante los procesos largos (si se apaga,
+// Android puede pausar la página).
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener?.('release', () => (wakeLock = null));
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch {
+    // no disponible
+  }
+}
+
 /** Recuerda que se está procesando un archivo grande (para detectar si la página se cierra). */
 export function markStart(what, size) {
   if (size < 200 * MB) return;
+  keepAwake(true);
   try {
     localStorage.setItem(KEY, JSON.stringify({ what, size, page: location.pathname, at: Date.now() }));
   } catch {
@@ -150,6 +193,7 @@ export function markStart(what, size) {
 }
 
 export function markDone() {
+  keepAwake(false);
   try {
     localStorage.removeItem(KEY);
   } catch {
@@ -159,6 +203,8 @@ export function markDone() {
 
 /** Si la última vez la página se cerró a mitad de un archivo grande, avisa. */
 export function checkPreviousCrash() {
+  // Borra lo que quedara descomprimido de otras veces (si ninguna pestaña lo usa).
+  import('./archive.js').then((m) => m.cleanupTemp()).catch(() => {});
   let info = null;
   try {
     info = JSON.parse(localStorage.getItem(KEY) || 'null');
@@ -173,7 +219,7 @@ export function checkPreviousCrash() {
     lines: [
       `La página se cerró mientras procesaba ${info.what} (${sizeText(info.size)}).`,
       isMobile()
-        ? 'Si se cerró sola, casi seguro fue porque el móvil se quedó sin memoria con un archivo tan grande. Prueba en un ordenador (esta misma web en Chrome o Edge), o con una copia más pequeña del mundo.'
+        ? 'Si se cerró sola, puede que Android la cerrara al cambiar de app o apagarse la pantalla, o que se quedara sin memoria. Vuelve a intentarlo con el móvil enchufado y la app en primer plano; si vuelve a pasar, prueba en un ordenador.'
         : 'Si se cerró sola, seguramente fue por falta de memoria. Cierra otras pestañas y vuelve a intentarlo, o prueba con una copia más pequeña.',
     ],
   });

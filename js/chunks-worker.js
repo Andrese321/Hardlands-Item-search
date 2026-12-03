@@ -40,7 +40,7 @@ function unpackProgress(p) {
   const pct = Math.floor(p * 100);
   if (pct === lastPct) return;
   lastPct = pct;
-  postMessage({ type: 'status', text: `Descomprimiendo el archivo… ${pct} %` });
+  postMessage({ type: 'status', text: `Descomprimiendo al almacenamiento del dispositivo… ${pct} %` });
   progress(p);
 }
 const status = (text) => postMessage({ type: 'status', text });

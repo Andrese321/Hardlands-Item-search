@@ -111,19 +111,72 @@ export async function openZip(blob) {
 
 // ---------------------------------------------------------------- escritura
 
-let CRC32_TABLE;
-export function crc32(bytes) {
-  if (!CRC32_TABLE) {
-    CRC32_TABLE = new Uint32Array(256);
-    for (let i = 0; i < 256; i++) {
-      let c = i;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      CRC32_TABLE[i] = c >>> 0;
-    }
+// CRC-32 con tablas «slicing-by-8» (8 bytes por vuelta: varias veces más rápido).
+const CRC_T = (() => {
+  const t = new Uint32Array(256 * 8);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
   }
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < 256; i++) {
+    for (let k = 1; k < 8; k++) t[k * 256 + i] = (t[(k - 1) * 256 + i] >>> 8) ^ t[t[(k - 1) * 256 + i] & 0xff];
+  }
+  return t;
+})();
+
+/** Sigue un CRC-32 con más bytes (empezar con crc = 0). */
+export function crc32Update(crc, bytes) {
+  let c = ~crc >>> 0;
+  let i = 0;
+  const n = bytes.length;
+  const T = CRC_T;
+  for (; i + 8 <= n; i += 8) {
+    const a = (c ^ (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24))) >>> 0;
+    c = T[1792 + (a & 0xff)] ^ T[1536 + ((a >>> 8) & 0xff)] ^ T[1280 + ((a >>> 16) & 0xff)] ^ T[1024 + (a >>> 24)] ^
+      T[768 + bytes[i + 4]] ^ T[512 + bytes[i + 5]] ^ T[256 + bytes[i + 6]] ^ T[bytes[i + 7]];
+  }
+  for (; i < n; i++) c = T[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return ~c >>> 0;
+}
+
+export function crc32(bytes) {
+  return crc32Update(0, bytes);
+}
+
+/**
+ * CRC-32 de un Blob/File leyéndolo por partes (no lo carga entero en memoria).
+ * Se lee siempre en el mismo búfer (lector «byob»): con trozos nuevos en cada
+ * lectura el recolector de basura no da abasto y un archivo de varios GB llega
+ * a ocupar 1 GB de memoria; así se queda en unos pocos MB.
+ */
+export async function crc32Blob(blob, onBytes = () => {}) {
+  let crc = 0;
+  let reader = null;
+  try {
+    reader = blob.stream().getReader({ mode: 'byob' });
+  } catch {
+    // navegador sin lector byob para Blob
+  }
+  if (reader) {
+    let buf = new ArrayBuffer(4 << 20);
+    for (;;) {
+      const { value, done } = await reader.read(new Uint8Array(buf));
+      if (done) break;
+      crc = crc32Update(crc, value);
+      onBytes(value.length);
+      buf = value.buffer;
+    }
+    return crc;
+  }
+  reader = blob.stream().getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    crc = crc32Update(crc, value);
+    onBytes(value.length);
+  }
+  return crc;
 }
 
 function dosDateTime(d = new Date()) {

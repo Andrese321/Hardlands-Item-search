@@ -139,22 +139,26 @@ dispositivo para no tener que volver a abrirlo.
 > Haz la copia con el servidor apagado, o después de `save hold` / `save query`
 > (y luego `save resume`), para que los datos estén al día.
 
-## Mundos grandes
+## Mundos grandes (9 GB y más, también en el móvil)
 
-- **En el móvil** va bien con mundos de hasta ~1 GB (mejor en .mcworld o .zip). Más grandes
-  pueden tardar muchísimo o hacer que el navegador cierre la página por falta de memoria.
-- Al abrir un archivo grande, la app **avisa según el tamaño**, el formato y el dispositivo:
-  tiempo aproximado, espacio libre que hará falta y la recomendación de usar un ordenador. Si el
-  riesgo es alto (por ejemplo 4 GB o más en el móvil, o un .tar.gz de 1,5 GB o más), pide
-  confirmación antes de empezar. Si la página se cerró a mitad de un archivo grande, lo avisa la
-  próxima vez.
-- Los **.tar.gz** hay que descomprimirlos enteros en el navegador: para mundos grandes es mucho
-  mejor un .zip, que se lee por partes.
-- El mundo modificado puede pasar de **4 GB** (se usa ZIP64). Probado en el navegador con un
-  archivo de 4,5 GB (`tests/browser-zip64.html`).
-- La **vista satélite** se simplifica sola en mundos enormes (1 píxel = 2×2 o 4×4 bloques) para
-  no agotar la memoria. `?satres=16|8|4` en la dirección la fuerza.
-- Velocidad aproximada: unos 40 MB/s en un ordenador y 10–15 MB/s en un móvil.
+- La memoria ya **no** es el límite: los .zip/.mcworld se leen por partes y los **.tar.gz se
+  descomprimen al almacenamiento del dispositivo** (Origin Private File System), no a la memoria.
+  Probado con un .tar.gz de 5 GB simulando un móvil: la página y sus procesos se quedaron en
+  unos cientos de MB.
+- Lo que hace falta es **espacio libre**: un .tar.gz ocupa descomprimido ~1,15 veces su tamaño
+  mientras usas la app (se borra solo al cerrarla o abrir otro), y si creas un mundo modificado
+  hace falta otro tanto para descargarlo. La app mira el espacio libre real antes de empezar y
+  avisa (o pide confirmación si no cabe).
+- **Tiempo**: unos 40 MB/s leyendo el mundo en un ordenador y 10–15 MB/s en un móvil, más la
+  descompresión del .tar.gz. Para 9 GB en un móvil, cuenta con 15–30 minutos. La pantalla se
+  mantiene encendida mientras trabaja; deja el móvil enchufado y la app en primer plano.
+- En mundos enormes en el móvil la **vista satélite** no se carga sola (la cuadrícula sirve
+  igual para elegir chunks); se puede activar en el menú de vista, y se simplifica sola
+  (1 píxel = 2×2 o 4×4 bloques). `?satres=16|8|4` en la dirección la fuerza.
+- **Semilla**: con un .tar.gz deja de leer en cuanto encuentra el level.dat (segundos).
+- El mundo modificado puede pasar de **4 GB** (se usa ZIP64). Probado en el navegador con
+  archivos de 4,5 y 5 GB (`tests/browser-zip64.html`).
+- Si la página se cerró a mitad de un archivo grande, lo avisa la próxima vez.
 
 ## Limitaciones
 
@@ -187,7 +191,7 @@ js/app.js               lógica de la interfaz
 js/worker.js            lectura del mundo en segundo plano
 js/zip.js               lector de .zip/.mcworld (bajo demanda, sin cargarlo entero)
 js/archive.js           abre .zip/.mcworld, .tar.gz/.tgz y .tar (detecta el formato por el contenido)
-js/sizewarn.js          avisos según el tamaño del archivo y detección de cierres por memoria
+js/sizewarn.js          avisos de tiempo y espacio libre, pantalla encendida y detección de cierres
 js/leveldb.js           lector de la LevelDB de Mojang (zlib/raw, .ldb, .log, MANIFEST)
 js/nbt.js               lector de NBT little-endian
 js/world.js             extracción de objetos (contenedores, entidades, jugadores)

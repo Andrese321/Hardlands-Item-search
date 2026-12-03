@@ -100,21 +100,21 @@ function progressScreen() {
   $('progress-status').textContent = 'Preparando…';
 }
 
-$('input-zip').addEventListener('change', (e) => {
+$('input-zip').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
-  if (!f || !checkBeforeOpen(f.size, { tar: looksLikeTar(f.name), tool: 'files' })) return;
+  if (!f || !(await checkBeforeOpen(f.size, { tar: looksLikeTar(f.name), tool: 'files' }))) return;
   ({ base: state.archiveName, ext: state.ext } = splitArchiveName(f.name));
   markStart(`«${f.name}»`, f.size);
   progressScreen();
   startWorker().postMessage({ type: 'open', zip: f });
 });
 
-$('input-folder').addEventListener('change', (e) => {
+$('input-folder').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
   const size = files.reduce((s, f) => s + f.size, 0);
-  if (!files.length || !checkBeforeOpen(size, { tool: 'files' })) return;
+  if (!files.length || !(await checkBeforeOpen(size, { tool: 'files' }))) return;
   state.archiveName = (files[0].webkitRelativePath || '').split('/')[0] || 'mundo';
   state.ext = '.zip';
   markStart('la carpeta del mundo', size);
@@ -594,7 +594,7 @@ $('btn-inject').addEventListener('click', async () => {
 $('input-inject-world').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
-  if (!f || !checkBeforeOpen(f.size, { tar: looksLikeTar(f.name), tool: 'files' })) return;
+  if (!f || !(await checkBeforeOpen(f.size, { tar: looksLikeTar(f.name), tool: 'files' }))) return;
   ({ base: state.archiveName, ext: state.ext } = splitArchiveName(f.name));
   markStart(`«${f.name}»`, f.size);
   state.injecting = true;

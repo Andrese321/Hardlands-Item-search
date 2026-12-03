@@ -47,7 +47,7 @@ test('el lector de tar aguanta trozos de cualquier tamaño', async () => {
   const bytes = new Uint8Array(readFileSync(new URL('./fixtures/test_world_gnu.tar', import.meta.url)));
   for (const size of [1, 7, 511, 512, 513, 100000]) {
     const p = new TarParser();
-    for (let i = 0; i < bytes.length; i += size) p.push(bytes.subarray(i, i + size));
+    for (let i = 0; i < bytes.length; i += size) await p.push(bytes.subarray(i, i + size));
     assert.equal(p.entries.length, 12, `trozos de ${size}`);
   }
 });
@@ -79,7 +79,10 @@ test('las herramientas funcionan con un .tar.gz', async () => {
   const chosen = selectChunks(a, { dim: 0, zones: [[0, -1, 0, -1]], mode: 'inside' });
   const out = await buildEditedWorld(arc.editSource, prefix, a, chosen);
   const zipOut = await openZip(new Blob([await out.blob.arrayBuffer()]));
-  assert.ok(zipOut.entries.some((e) => e.name === 'server.properties'));
+  // desde un .tar.gz el .zip lleva solo la carpeta del mundo (con su ruta original)
+  assert.ok(!zipOut.entries.some((e) => e.name === 'server.properties'));
+  assert.ok(zipOut.entries.some((e) => e.name === 'worlds/Hardlands/level.dat'));
+  assert.ok(zipOut.entries.every((e) => e.name.startsWith('worlds/Hardlands/')));
   const mcBytes = Buffer.from(await out.mcworld.arrayBuffer());
   mkdirSync(new URL('../.test-output/', import.meta.url), { recursive: true });
   writeFileSync(new URL('../.test-output/desde-targz.mcworld', import.meta.url), mcBytes);
@@ -95,4 +98,13 @@ test('nombres de salida', () => {
   assert.deepEqual(splitArchiveName('mundo.tgz'), { base: 'mundo', ext: '.zip' });
   assert.deepEqual(splitArchiveName('Mi Mundo.mcworld'), { base: 'Mi Mundo', ext: '.mcworld' });
   assert.deepEqual(splitArchiveName('copia.ZIP'), { base: 'copia', ext: '.zip' });
+});
+
+test('leer solo algunos ficheros y parar antes (p. ej. solo el level.dat)', async () => {
+  const want = (n) => /(^|\/)level\.dat$/.test(n);
+  const arc = await openArchive(load('test_world.tar.gz'), { want, stopWhen: (e) => e.length >= 1 });
+  assert.deepEqual(arc.entries.map((e) => e.name), ['worlds/Hardlands/level.dat']);
+  assert.equal(arc.storage, 'memory');
+  const all = await openArchive(load('test_world_gnu.tar'), { want: (n) => n.endsWith('.ldb') });
+  assert.ok(all.entries.length >= 2 && all.entries.every((e) => e.name.endsWith('.ldb')));
 });

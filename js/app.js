@@ -116,19 +116,19 @@ function chooseWorld(worlds) {
   );
 }
 
-$('input-zip').addEventListener('change', (e) => {
+$('input-zip').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file || !checkBeforeOpen(file.size, { tar: looksLikeTar(file.name), tool: 'items' })) return;
+  if (!file || !(await checkBeforeOpen(file.size, { tar: looksLikeTar(file.name), tool: 'items' }))) return;
   markStart(`«${file.name}»`, file.size);
   beginScan({ type: 'open', zip: file });
 });
 
-$('input-folder').addEventListener('change', (e) => {
+$('input-folder').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
   const size = files.reduce((s, f) => s + f.size, 0);
-  if (!files.length || !checkBeforeOpen(size, { tool: 'items' })) return;
+  if (!files.length || !(await checkBeforeOpen(size, { tool: 'items' }))) return;
   markStart('la carpeta del mundo', size);
   beginScan({ type: 'open', files });
 });

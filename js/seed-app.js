@@ -189,13 +189,13 @@ $('btn-cancel').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- semilla desde un mundo
 
-$('input-world').addEventListener('change', (e) => {
+$('input-world').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
   // Un .zip solo necesita el level.dat; un .tar.gz hay que descomprimirlo entero.
   const tar = looksLikeTar(f.name);
-  if (!checkBeforeOpen(f.size, { tar, tool: 'seed' })) return;
+  if (!(await checkBeforeOpen(f.size, { tar, tool: 'seed' }))) return;
   if (tar) markStart(`«${f.name}»`, f.size);
   $('error').hidden = true;
   stopPool();
