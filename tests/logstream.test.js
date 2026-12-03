@@ -29,6 +29,35 @@ function streamOf(bytes, piece) {
   });
 }
 
+// Flujo de bytes (como Blob.stream() en el navegador): admite el lector «byob».
+function byteStreamOf(bytes, piece) {
+  let pos = 0;
+  return new ReadableStream({
+    type: 'bytes',
+    pull(ctrl) {
+      if (pos >= bytes.length) {
+        ctrl.close();
+        ctrl.byobRequest?.respond(0);
+        return;
+      }
+      const n = Math.min(piece, bytes.length - pos);
+      ctrl.enqueue(bytes.slice(pos, pos + n));
+      pos += n;
+    },
+  });
+}
+
+test('con lector byob no se pierde el final del .log', async () => {
+  const log = makeLog();
+  const whole = [...logRecords(log)].map((r) => Buffer.from(r).toString('base64'));
+  for (const make of [(b) => byteStreamOf(b, 70000), (b) => byteStreamOf(b, 4096), (b) => new Blob([b]).stream()]) {
+    const got = [];
+    await forEachLogRecord({ stream: () => make(log) }, (r) => got.push(Buffer.from(r).toString('base64')));
+    assert.equal(got.length, whole.length);
+    assert.deepEqual(got, whole);
+  }
+});
+
 test('un .log leído por partes da los mismos registros que entero', async () => {
   const log = makeLog();
   assert.ok(log.length > 1024 * 1024); // más de un trozo de 1 MB
@@ -77,4 +106,21 @@ test('con un .log grande se lee en dos pasadas y da lo mismo', async () => {
   assert.deepEqual(big.got, small.got);
   assert.equal(big.got.length, 40);
   assert.ok(big.maxP <= 1 && small.maxP <= 1);
+});
+
+test('sin ordenar (sortLogs: false) da los mismos datos del .log, sin copias', async () => {
+  const log = makeLog();
+  const run = async (sortLogs) => {
+    const got = [];
+    await scanLevelDbNewestFirst([{ name: '000003.log', size: log.length, stream: () => streamOf(log, 70000) }], {
+      wantKey: () => true,
+      sortLogs,
+      onEntry: (key, seq, value) => got.push([keyToString(key), seq, value.length, value[5]]),
+    });
+    return got.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  };
+  const sorted = await run(true);
+  const direct = await run(false);
+  assert.equal(direct.length, 40);
+  assert.deepEqual(direct, sorted);
 });

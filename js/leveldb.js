@@ -231,8 +231,11 @@ export async function forEachLogRecord(f, onRecord, onBytes = () => {}) {
   if (reader) {
     for (;;) {
       const { value, done } = await reader.read(new Uint8Array(buf.buffer, len, buf.length - len));
+      // El búfer pasa al lector y vuelve en `value`, también al terminar (vacío
+      // pero con los datos de antes): sin recuperarlo se perdía el final del .log.
+      if (value) buf = new Uint8Array(value.buffer);
+      if (buf.byteLength === 0) throw new Error('la lectura del registro se cortó');
       if (done) break;
-      buf = new Uint8Array(value.buffer);
       len += value.length;
       onBytes(value.length);
       if (len >= CHUNK) flush();
@@ -529,6 +532,111 @@ export async function readLevelDb(files, { wantKey = () => true, onProgress = ()
   return { entries: result, warnings };
 }
 
+/**
+ * Tabla de claves (bytes) → número, guardando solo una huella de 64 bits de
+ * cada clave en columnas numéricas (16 bytes por clave en lugar de una cadena
+ * y una entrada de Map, ~100 bytes). Dos claves distintas con la misma huella
+ * son casi imposibles (≈ 1 entre un billón con 5 millones de claves).
+ * Con withValues = false es solo un conjunto (8 bytes por clave).
+ */
+export function keyTable(withValues = true) {
+  let cap = 1 << 16;
+  let a;
+  let b;
+  let v;
+  let size = 0;
+  const alloc = () => {
+    a = new Uint32Array(cap);
+    b = new Uint32Array(cap);
+    v = withValues ? new Float64Array(cap) : null;
+  };
+  alloc();
+  let h1 = 0;
+  let h2 = 0;
+  const hash = (key) => {
+    let x = 0x811c9dc5;
+    let y = 0x9747b28c ^ key.length;
+    for (let i = 0; i < key.length; i++) {
+      const c = key[i];
+      x = Math.imul(x ^ c, 0x01000193);
+      y = Math.imul(y ^ c, 0x5bd1e995);
+      y ^= y >>> 13;
+    }
+    x ^= x >>> 16;
+    x = Math.imul(x, 0x85ebca6b);
+    x ^= x >>> 13;
+    x = Math.imul(x, 0xc2b2ae35);
+    x ^= x >>> 16;
+    h1 = x >>> 0;
+    h2 = y >>> 0;
+    if (h1 === 0 && h2 === 0) h2 = 1; // (0, 0) marca un hueco libre
+  };
+  // posición de (h1, h2): la suya o el hueco libre donde iría
+  const slot = () => {
+    let i = h1 & (cap - 1);
+    while (a[i] !== h1 || b[i] !== h2) {
+      if (a[i] === 0 && b[i] === 0) return i;
+      i = (i + 1) & (cap - 1);
+    }
+    return i;
+  };
+  const grow = () => {
+    const [oa, ob, ov] = [a, b, v];
+    cap *= 2;
+    alloc();
+    for (let j = 0; j < oa.length; j++) {
+      if (!oa[j] && !ob[j]) continue;
+      h1 = oa[j];
+      h2 = ob[j];
+      const i = slot();
+      a[i] = h1;
+      b[i] = h2;
+      if (v) v[i] = ov[j];
+    }
+  };
+  const insert = (i, value) => {
+    a[i] = h1;
+    b[i] = h2;
+    if (v) v[i] = value;
+    if (++size * 4 > cap * 3) grow();
+  };
+  return {
+    get size() {
+      return size;
+    },
+    /** Valor de la clave, o undefined. */
+    get(key) {
+      hash(key);
+      const i = slot();
+      return a[i] === 0 && b[i] === 0 ? undefined : v ? v[i] : true;
+    },
+    set(key, value) {
+      hash(key);
+      const i = slot();
+      if (a[i] === 0 && b[i] === 0) insert(i, value);
+      else v[i] = value;
+    },
+    /** Añade la clave; true si no estaba. */
+    add(key) {
+      hash(key);
+      const i = slot();
+      if (!(a[i] === 0 && b[i] === 0)) return false;
+      insert(i, 0);
+      return true;
+    },
+    clear() {
+      cap = 1 << 16;
+      size = 0;
+      alloc();
+    },
+  };
+}
+
+function sizeLabel(n) {
+  n = n || 0;
+  return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
+}
+
 function compareBytes(a, b) {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] - b[i];
@@ -544,11 +652,15 @@ function compareBytes(a, b) {
  * un mismo chunk van seguidas.
  *
  * Llama a onEntry(key, seq, value|null) solo para las claves que acepte
- * `wantKey`, y a onSourceEnd() al terminar cada fichero.
+ * `wantKey`, y a onSourceEnd() al terminar cada fichero. onProgress(p, detalle)
+ * dice además qué fichero se está leyendo (para saber dónde se cerró la página).
+ *
+ * Con sortLogs = false, los datos de los .log pueden llegar desordenados (y se
+ * usa mucha menos memoria). key y value solo valen durante la llamada.
  */
 export async function scanLevelDbNewestFirst(files, {
   wantKey, onEntry, onSourceEnd = () => {}, onProgress = () => {}, shouldStop = () => false,
-  blockFilter = null, onWarning = null,
+  blockFilter = null, onWarning = null, sortLogs = true,
 }) {
   // Sin onWarning, los problemas son errores (como antes); con él, se avisa y se sigue.
   const fail = (msg, e) => {
@@ -599,29 +711,41 @@ export async function scanLevelDbNewestFirst(files, {
   // Si se puede, en dos pasadas: la primera solo anota la secuencia más nueva de
   // cada clave y la segunda copia únicamente esa versión (copiar todas, aunque
   // luego se descarten, dispara la memoria con un .log de cientos de MB).
+  //
+  // Con sortLogs = false (a quien llama no le importa el orden dentro del .log)
+  // la segunda pasada entrega cada dato en cuanto lo lee, sin guardar copias:
+  // así un .log de cientos de MB con muchos datos distintos no llena la memoria.
   const fromLogs = new Map();
-  const newest = new Map();
-  const twoPass = logs.some((f) => f.stream && (f.size || 0) > 32 * 1024 * 1024);
+  const newest = keyTable(); // clave → secuencia más nueva (huella, no copia)
+  const twoPass = logs.some((f) => f.stream && ((f.size || 0) > 32 * 1024 * 1024 || !sortLogs));
+  const direct = twoPass && !sortLogs;
   const logBytes = logs.reduce((n, f) => n + (f.size || 0), 0);
   const passes = twoPass ? 2 : 1;
   let logDone = 0;
+  let logDetail = '';
   const logProgress = (n) => {
     logDone += n;
-    onProgress((logDone / passes) / total);
+    onProgress((logDone / passes) / total, logDetail);
   };
   for (let pass = twoPass ? 1 : 2; pass <= 2; pass++) {
     for (const f of logs) {
+      logDetail = `registro ${f.name} (${sizeLabel(f.size)})${twoPass ? `, pasada ${pass} de 2` : ''}`;
       try {
         await forEachLogRecord(f, (rec) => {
           try {
             readWriteBatch(rec, (key, seq, value) => {
               if (!wantKey(key)) return;
-              const k = keyToString(key);
               if (pass === 1) {
-                if (!(newest.get(k) > seq)) newest.set(k, seq);
+                if (!(newest.get(key) > seq)) newest.set(key, seq);
                 return;
               }
-              if (twoPass && newest.get(k) !== seq) return;
+              if (twoPass && newest.get(key) !== seq) return;
+              if (direct) {
+                newest.set(key, -1); // ya entregada
+                onEntry(key, seq, value);
+                return;
+              }
+              const k = keyToString(key);
               const prev = fromLogs.get(k);
               if (prev && prev.seq > seq) return;
               fromLogs.set(k, { key: key.slice(), seq, value: value ? value.slice() : null });
@@ -637,17 +761,19 @@ export async function scanLevelDbNewestFirst(files, {
   }
   newest.clear();
   done += logBytes;
-  onProgress(done / total);
+  onProgress(done / total, fromLogs.size ? `ordenando ${fromLogs.size} datos de los registros` : '');
   const sorted = [...fromLogs.values()].sort((a, b) => compareBytes(a.key, b.key));
   fromLogs.clear();
   for (const e of sorted) onEntry(e.key, e.seq, e.value);
   sorted.length = 0;
   onSourceEnd();
-  onProgress(done / total);
+  onProgress(done / total, '');
 
   let failed = 0;
-  for (const { f } of tables) {
+  for (let i = 0; i < tables.length; i++) {
+    const { f, level } = tables[i];
     if (shouldStop()) return false;
+    onProgress(done / total, `tabla ${i + 1} de ${tables.length}: ${f.name} (${sizeLabel(f.size)}, nivel ${level})`);
     try {
       readTable(await f.read(), (key, seq, value) => {
         if (wantKey(key)) onEntry(key, seq, value);

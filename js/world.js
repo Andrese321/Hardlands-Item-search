@@ -1,7 +1,7 @@
 // Convierte la base de datos de un mundo Bedrock en un índice de objetos:
 // dónde está cada objeto (contenedor, entidad o jugador) y cuántos hay.
 
-import { scanLevelDbNewestFirst, keyToString } from './leveldb.js';
+import { scanLevelDbNewestFirst, keyToString, keyTable } from './leveldb.js';
 import { itemBuilder } from './itemindex.js';
 import { readNbt, readNbtList } from './nbt.js';
 
@@ -389,7 +389,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   const pendingActors = new Map(); // id → { nbt resumido, objetos }
   const actorDim = new Map(); // id → dimensión (solo Nether y End; lo demás es 0)
 
-  const seen = new Set();
+  const seen = keySet();
   const handle = (k, value) => {
     const len = k.length;
     const isChunk = (len === 9 || len === 13) && !k.startsWith('~') && !k.startsWith('play');
@@ -461,13 +461,14 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   await scanLevelDbNewestFirst(dbFiles, {
     wantKey: wantKeyIn(area),
     blockFilter: skipBlocks ? blockFilterFor(area) : null,
+    sortLogs: false,
     onWarning: (msg) => warnings.push(msg),
-    onProgress: (p) => onProgress(p * 0.99),
+    onProgress: (p, detail) =>
+      onProgress(p * 0.99, detail != null ? `${detail} · ${seen.size} claves · ${items.length} objetos · ${pendingActors.size} entidades` : null),
     onEntry: (key, seq, value) => {
-      const k = keyToString(key);
-      if (seen.has(k)) return; // versión antigua
-      seen.add(k);
+      if (!seen.add(key)) return; // versión antigua
       if (!value) return; // borrada
+      const k = keyToString(key);
       try {
         handle(k, value);
       } catch (e) {
@@ -501,6 +502,22 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
     players,
     stats,
     warnings,
+  };
+}
+
+/**
+ * Conjunto de claves (bytes) ya vistas, con huellas de 64 bits en vez de
+ * cadenas (ver keyTable en leveldb.js): con millones de claves, cientos de MB menos.
+ */
+export function keySet() {
+  const t = keyTable(false);
+  return {
+    get size() {
+      return t.size;
+    },
+    /** Añade la clave; true si no estaba. */
+    add: (key) => t.add(key),
+    clear: () => t.clear(),
   };
 }
 

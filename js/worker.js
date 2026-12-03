@@ -35,7 +35,7 @@ let area = null;
 async function scan(prefix) {
   const index = await scanWorld(files, prefix, {
     area,
-    onProgress: (p) => postMessage({ type: 'progress', value: p }),
+    onProgress: (p, detail) => postMessage({ type: 'progress', value: p, detail }),
     onStatus: (text) => postMessage({ type: 'status', text }),
   });
   // Las columnas de objetos se pasan sin copiarlas (en mundos grandes son muchos MB).

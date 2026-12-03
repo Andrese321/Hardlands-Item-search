@@ -70,7 +70,7 @@ function startWorker() {
   worker.onmessage = ({ data }) => {
     if (data.type === 'progress') {
       $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
-      markProgress(data.value);
+      markProgress(data.value, data.detail);
     } else if (data.type === 'status') {
       $('progress-status').textContent = data.text;
       markStatus(data.text);

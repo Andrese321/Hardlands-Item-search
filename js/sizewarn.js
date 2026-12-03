@@ -231,9 +231,15 @@ export function markStatus(text) {
   }
 }
 /** Progreso (0–1) del paso actual. */
-export function markProgress(value) {
+export function markProgress(value, detail) {
   step.pct = Math.round(value * 100);
-  saveStep();
+  if (detail == null) return saveStep();
+  // Qué fichero se estaba leyendo: se guarda en cuanto cambia (si la página se
+  // cierra justo al abrir uno, así se sabe cuál fue).
+  const file = detail.split(' · ')[0];
+  const changed = file !== (step.detail || '').split(' · ')[0];
+  step.detail = detail;
+  saveStep(changed);
 }
 
 export function markDone() {
@@ -264,6 +270,7 @@ export function checkPreviousCrash() {
     lines: [
       `La página se cerró mientras procesaba ${info.what} (${sizeText(info.size)}).`,
       ...(info.status ? [`Iba por: «${info.status.replace(/\s*\d+ %$/, '')}»${info.pct != null ? ` (${info.pct} %)` : ''}${info.browser ? ` · navegador: ${info.browser}` : ''}. Si me lo pasas, sé dónde falló.`] : []),
+      ...(info.detail ? [`Detalle: ${info.detail}.`] : []),
       info.browser && info.browser !== 'Chrome'
         ? `Con ${info.browser} los archivos muy grandes pueden cerrar la página: prueba en Chrome (normal, no incógnito), que es donde está probada.`
         : isMobile()

@@ -169,12 +169,16 @@ dispositivo para no tener que volver a abrirlo.
   montones: 239 MB de memoria máxima (antes 1,7 GB, que cerraba la página en el móvil).
 - Los **.log** de la base de datos (cambios recientes que Minecraft aún no ha ordenado; en un
   servidor que no se cerró bien pueden ocupar GB) se leen por partes y en dos pasadas: la primera
-  anota la versión más nueva de cada clave y la segunda copia solo esa. Probado con un mundo de
-  3,2 GB más un .log de 1,5 GB: 389 MB de memoria máxima (antes 6,7 GB).
+  anota la versión más nueva de cada clave (solo una huella de 64 bits por clave) y la segunda
+  procesa esa versión en cuanto la lee, sin guardar copias. Las claves ya vistas también se
+  recuerdan como huellas. Probado con un mundo de 3,2 GB más un .log de 1,5 GB: 220 MB de memoria
+  máxima (6,7 GB en la versión e), y con un .log de 760 MB con 1,4 millones de entidades
+  distintas: 390 MB (2,2 GB en la versión f).
 - **Semilla**: con un .tar.gz deja de leer en cuanto encuentra el level.dat (segundos).
 - El mundo modificado puede pasar de **4 GB** (se usa ZIP64). Probado en el navegador con
   archivos de 4,5 y 5 GB (`tests/browser-zip64.html`).
-- Si la página se cerró a mitad de un archivo grande, lo avisa la próxima vez.
+- Si la página se cerró a mitad de un archivo grande, lo avisa la próxima vez, con el paso, el
+  porcentaje y qué fichero de la base de datos estaba leyendo (y cuántas claves y objetos llevaba).
 
 ## Limitaciones
 
