@@ -4,7 +4,7 @@ import {
   DIMENSIONS, CONTAINERS, PLAYER_SECTIONS, EXACT,
 } from './search.js';
 import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
-import { checkBeforeOpen, looksLikeTar, markStart, markDone, checkPreviousCrash, explainError } from './sizewarn.js';
+import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError } from './sizewarn.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -70,8 +70,10 @@ function startWorker() {
   worker.onmessage = ({ data }) => {
     if (data.type === 'progress') {
       $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
+      markProgress(data.value);
     } else if (data.type === 'status') {
       $('progress-status').textContent = data.text;
+      markStatus(data.text);
     } else if (data.type === 'choose') {
       chooseWorld(data.worlds);
     } else if (data.type === 'done') {

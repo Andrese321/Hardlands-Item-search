@@ -2,7 +2,7 @@ import './version.js';
 import { inZones, blocksToChunkZone } from './chunks.js';
 import { TILE_CHUNKS } from './terrain.js';
 import { splitArchiveName } from './archive.js';
-import { checkBeforeOpen, looksLikeTar, markStart, markDone, checkPreviousCrash, explainError, isMobile } from './sizewarn.js';
+import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError, isMobile } from './sizewarn.js';
 import { DIMENSIONS } from './search.js';
 
 const $ = (id) => document.getElementById(id);
@@ -81,8 +81,13 @@ function startWorker() {
   state.worker?.terminate();
   const w = new Worker(new URL('./chunks-worker.js', import.meta.url), { type: 'module' });
   w.onmessage = ({ data }) => {
-    if (data.type === 'progress') $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
-    else if (data.type === 'status') $('progress-status').textContent = data.text;
+    if (data.type === 'progress') {
+      $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
+      markProgress(data.value);
+    } else if (data.type === 'status') {
+      $('progress-status').textContent = data.text;
+      markStatus(data.text);
+    }
     else if (data.type === 'choose') chooseWorld(data.worlds);
     else if (data.type === 'analyzed') onAnalyzed(data);
     else if (data.type === 'built') onBuilt(data);

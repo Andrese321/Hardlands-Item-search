@@ -1,7 +1,7 @@
 import './version.js';
 import { buildTree } from './files.js';
 import { splitArchiveName } from './archive.js';
-import { checkBeforeOpen, looksLikeTar, markStart, markDone, checkPreviousCrash, explainError } from './sizewarn.js';
+import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError } from './sizewarn.js';
 import { itemLabel } from './search.js';
 import { checkStructureFile, structureName, uniqueNames, structureId, buildMcpack, loadCommand, LOADER_EVENT, shortName } from './inject.js';
 
@@ -74,8 +74,11 @@ function startWorker() {
   state.worker?.terminate();
   const w = new Worker(new URL('./files-worker.js', import.meta.url), { type: 'module' });
   w.onmessage = ({ data }) => {
-    if (data.type === 'progress') $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
-    else if (data.type === 'status') {
+    if (data.type === 'progress') {
+      $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
+      markProgress(data.value);
+    } else if (data.type === 'status') {
+      markStatus(data.text);
       if (!$('screen-progress').hidden) $('progress-status').textContent = data.text;
     } else if (data.type === 'files') state.files = data.files;
     else if (data.type === 'choose') chooseWorld(data.worlds);

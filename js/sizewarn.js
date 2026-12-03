@@ -8,6 +8,20 @@
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
+/** Nombre del navegador, para los avisos (Brave se presenta como Chrome). */
+export function browserName() {
+  if (typeof navigator === 'undefined') return '';
+  if (navigator.brave) return 'Brave';
+  const ua = navigator.userAgent || '';
+  if (/SamsungBrowser/.test(ua)) return 'Samsung Internet';
+  if (/OPR\/|Opera/.test(ua)) return 'Opera';
+  if (/EdgA?\//.test(ua)) return 'Edge';
+  if (/Firefox\//.test(ua)) return 'Firefox';
+  if (/Chrome\//.test(ua)) return 'Chrome';
+  if (/Safari\//.test(ua)) return 'Safari';
+  return '';
+}
+
 export function isMobile() {
   if (typeof navigator === 'undefined') return false;
   if (navigator.userAgentData?.mobile) return true;
@@ -44,7 +58,7 @@ function minutesText(seconds) {
  * @param opts.free  bytes libres que puede usar el navegador (null = no se sabe)
  * @returns null o { level: 'info'|'warn'|'danger', title, lines: [] }
  */
-export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobile(), disk = true, free = null } = {}) {
+export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobile(), disk = true, free = null, browser = '' } = {}) {
   // «Semilla» solo lee el level.dat (en un .tar.gz deja de leer al encontrarlo).
   if (tool === 'seed') return null;
   const lines = [];
@@ -89,6 +103,9 @@ export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobil
     lines.push(free != null && unpack + output > free
       ? `⚠️ Para descargar el mundo modificado harán falta otros ${sizeText(output)} libres, y ahora no los hay: libera espacio antes de crearlo.`
       : `Para descargar el mundo modificado necesitarás otros ${sizeText(output)} libres.`);
+  }
+  if (tar && browser && browser !== 'Chrome' && size > 1024 * MB) {
+    lines.push(`Estás usando ${browser}: con un .tar.gz tan grande la app está probada en Chrome. Si la página se queda en blanco o se cierra, ábrela en Chrome.`);
   }
   if (mobile && level !== 'info') {
     lines.push('Deja el móvil enchufado y la app abierta en primer plano (la pantalla no se apagará sola). Si cambias de app, Android puede pausarla o cerrarla.');
@@ -145,7 +162,7 @@ export async function checkBeforeOpen(size, opts = {}) {
   // verdad falta espacio, se avisa al escribir (archive.js).
   const free = null;
   const disk = typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
-  const advice = sizeAdvice(size, { ...opts, free, disk });
+  const advice = sizeAdvice(size, { ...opts, free, disk, browser: browserName() });
   showSizeAlert(advice);
   if (advice?.level === 'danger') {
     return window.confirm(`${advice.title}\n\n${advice.lines.join('\n\n')}\n\n¿Intentarlo de todos modos?`);
@@ -184,13 +201,43 @@ export function markStart(what, size) {
   if (size < 200 * MB) return;
   keepAwake(true);
   try {
-    localStorage.setItem(KEY, JSON.stringify({ what, size, page: location.pathname, at: Date.now() }));
+    step = { status: '', pct: null };
+    localStorage.setItem(KEY, JSON.stringify({ what, size, page: location.pathname, at: Date.now(), browser: browserName() }));
   } catch {
     /* sin almacenamiento */
   }
 }
 
+// Último paso y porcentaje del proceso en curso, para decir dónde se cerró.
+let lastSave = 0;
+let step = { status: '', pct: null };
+function saveStep(force = false) {
+  const now = Date.now();
+  if (!force && now - lastSave < 1000) return;
+  lastSave = now;
+  try {
+    const info = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!info) return;
+    localStorage.setItem(KEY, JSON.stringify({ ...info, ...step }));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+/** Texto del paso actual («Descomprimiendo… 40 %», «Buscando objetos…»). */
+export function markStatus(text) {
+  if (text && text !== step.status) {
+    step = { status: text, pct: null };
+    saveStep(true);
+  }
+}
+/** Progreso (0–1) del paso actual. */
+export function markProgress(value) {
+  step.pct = Math.round(value * 100);
+  saveStep();
+}
+
 export function markDone() {
+  step = { status: '', pct: null };
   keepAwake(false);
   try {
     localStorage.removeItem(KEY);
@@ -216,7 +263,10 @@ export function checkPreviousCrash() {
     title: '⚠️ La última vez no terminó',
     lines: [
       `La página se cerró mientras procesaba ${info.what} (${sizeText(info.size)}).`,
-      isMobile()
+      ...(info.status ? [`Iba por: «${info.status.replace(/\s*\d+ %$/, '')}»${info.pct != null ? ` (${info.pct} %)` : ''}${info.browser ? ` · navegador: ${info.browser}` : ''}. Si me lo pasas, sé dónde falló.`] : []),
+      info.browser && info.browser !== 'Chrome'
+        ? `Con ${info.browser} los archivos muy grandes pueden cerrar la página: prueba en Chrome (normal, no incógnito), que es donde está probada.`
+        : isMobile()
         ? 'Si se cerró sola, puede que Android la cerrara al cambiar de app o apagarse la pantalla, o que se quedara sin memoria. Vuelve a intentarlo con el móvil enchufado y la app en primer plano; si vuelve a pasar, prueba en un ordenador.'
         : 'Si se cerró sola, seguramente fue por falta de memoria. Cierra otras pestañas y vuelve a intentarlo, o prueba con una copia más pequeña.',
     ],
