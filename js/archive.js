@@ -139,6 +139,13 @@ async function diskSink() {
   const tmp = await root.getDirectoryHandle(TMP_DIR, { create: true });
   const dir = await tmp.getDirectoryHandle(id, { create: true });
   let n = 0;
+  let written = 0;
+  const gb = (v) => (v / 1024 ** 3).toFixed(1).replace('.', ',');
+  // El espacio que da navigator.storage.estimate() no sirve para saberlo (Chrome
+  // da una cifra fija por privacidad): se sabe de verdad al escribir.
+  const noSpace = (e) => `Se llenó el espacio que el navegador deja usar, después de descomprimir ${gb(written)} GB` +
+    (e?.name && e.name !== 'QuotaExceededError' ? ` (${e.name}: ${e.message})` : '') +
+    '. Libera espacio en el móvil, no uses una pestaña de incógnito y, si puedes, usa Chrome (o la app instalada desde Chrome).';
   return {
     kind: 'disk',
     async start() {
@@ -149,10 +156,16 @@ async function diskSink() {
         write(c) {
           let off = 0;
           while (off < c.length) {
-            const w = h.write(off ? c.subarray(off) : c, { at });
-            if (!w) throw new Error('No queda espacio en el almacenamiento del dispositivo.');
+            let w;
+            try {
+              w = h.write(off ? c.subarray(off) : c, { at });
+            } catch (e) {
+              throw new Error(noSpace(e));
+            }
+            if (!w) throw new Error(noSpace());
             off += w;
             at += w;
+            written += w;
           }
         },
         async close() {
@@ -389,7 +402,6 @@ export async function openArchive(blob, { onProgress = () => {}, storage = 'auto
     throw new Error('Formato de archivo no reconocido. Usa un .mcworld, .zip, .tar.gz o .tar.');
   }
   const useDisk = storage === 'disk' || (storage === 'auto' && !stopWhen && diskAvailable());
-  if (useDisk) await checkSpace(blob.size * (gz ? 1.15 : 1) + 64 * 1024 * 1024);
   const sink = useDisk ? await diskSink() : memorySink();
   let entries;
   try {
@@ -407,22 +419,6 @@ export async function openArchive(blob, { onProgress = () => {}, storage = 'auto
     read: async (e) => new Uint8Array(await e.blob.arrayBuffer()),
     editSource: { kind: 'folder', files: entries.map((e) => ({ path: e.name, file: e.blob })) },
   };
-}
-
-/** Comprueba que quede espacio para descomprimir. */
-async function checkSpace(needed) {
-  let est;
-  try {
-    est = await navigator.storage.estimate();
-  } catch {
-    return; // no se sabe: se intenta
-  }
-  const free = (est.quota || 0) - (est.usage || 0);
-  if (est.quota && free < needed) {
-    const gb = (n) => (n / 1024 ** 3).toFixed(1).replace('.', ',');
-    throw new Error(`No hay espacio suficiente para descomprimir el archivo: hacen falta unos ${gb(needed)} GB libres ` +
-      `y el navegador solo puede usar ${gb(Math.max(0, free))} GB. Libera espacio en el móvil y vuelve a intentarlo.`);
-  }
 }
 
 /** Nombre sin extensión de archivo de mundo, y si era un .mcworld. */

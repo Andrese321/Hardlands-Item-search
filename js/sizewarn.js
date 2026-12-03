@@ -63,6 +63,7 @@ export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobil
       ],
     };
   }
+  // `free` solo se usa si se sabe de verdad (ahora no se pasa nunca: ver checkBeforeOpen).
   if (free != null && unpack > free) {
     return {
       level: 'danger',
@@ -83,7 +84,7 @@ export function sizeAdvice(size, { tar = false, tool = 'items', mobile = isMobil
   if (!level) return null;
 
   lines.push(`Mundo grande (${sizeText(size)}): tardará ${minutesText(seconds)} ${where}${tool === 'chunks' ? ' en analizarlo (y la vista satélite, si la cargas, otro rato parecido)' : ''}.`);
-  if (tar) lines.push(`El .tar.gz se descomprime en el almacenamiento del dispositivo (no en la memoria): ocupará unos ${sizeText(unpack)} mientras uses la app y se borra solo después.`);
+  if (tar) lines.push(`El .tar.gz se descomprime en el almacenamiento del dispositivo (no en la memoria): necesitas unos ${sizeText(unpack)} libres mientras uses la app (se borra solo después). No uses una pestaña de incógnito.`);
   if (output) {
     lines.push(free != null && unpack + output > free
       ? `⚠️ Para descargar el mundo modificado harán falta otros ${sizeText(output)} libres, y ahora no los hay: libera espacio antes de crearlo.`
@@ -139,13 +140,10 @@ export function showSizeAlert(advice) {
  * usuario prefiere no seguir.
  */
 export async function checkBeforeOpen(size, opts = {}) {
-  let free = null;
-  try {
-    const est = await navigator.storage.estimate();
-    if (est.quota) free = est.quota - (est.usage || 0);
-  } catch {
-    // no se sabe
-  }
+  // No se usa navigator.storage.estimate(): Chrome da una cifra fija por
+  // privacidad (p. ej. 2 o 10 GB) aunque el móvil tenga 100 GB libres. Si de
+  // verdad falta espacio, se avisa al escribir (archive.js).
+  const free = null;
   const disk = typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
   const advice = sizeAdvice(size, { ...opts, free, disk });
   showSizeAlert(advice);
@@ -227,6 +225,7 @@ export function checkPreviousCrash() {
 
 /** Mensaje de error más útil cuando el navegador se queda sin memoria. */
 export function explainError(message) {
+  if (/Se llenó el espacio/.test(message || '')) return message;
   if (/memory|allocation|Array buffer|RangeError|out of|quota|NotReadableError/i.test(message || '')) {
     return `${message}. Parece que el navegador se quedó sin memoria o espacio con este archivo. ` +
       (isMobile() ? 'En el móvil, prueba en un ordenador o con una copia más pequeña del mundo.' : 'Cierra otras pestañas o prueba con una copia más pequeña.');

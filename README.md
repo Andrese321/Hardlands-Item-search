@@ -154,8 +154,10 @@ dispositivo para no tener que volver a abrirlo.
   unos cientos de MB.
 - Lo que hace falta es **espacio libre**: un .tar.gz ocupa descomprimido ~1,15 veces su tamaño
   mientras usas la app (se borra solo al cerrarla o abrir otro), y si creas un mundo modificado
-  hace falta otro tanto para descargarlo. La app mira el espacio libre real antes de empezar y
-  avisa (o pide confirmación si no cabe).
+  hace falta otro tanto para descargarlo. La app avisa de cuánto hará falta, pero no puede
+  saber el espacio libre de antemano (`navigator.storage.estimate()` da una cifra fija por
+  privacidad, p. ej. 2 o 10 GB, aunque haya 100 GB libres): si de verdad se llena, lo dice al
+  escribir. No conviene usar una pestaña de incógnito.
 - **Tiempo**: unos 40 MB/s leyendo el mundo en un ordenador y 10–15 MB/s en un móvil, más la
   descompresión del .tar.gz. Para 9 GB en un móvil, cuenta con 15–30 minutos. La pantalla se
   mantiene encendida mientras trabaja; deja el móvil enchufado y la app en primer plano.
