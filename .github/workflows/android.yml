@@ -1,0 +1,58 @@
+# Compila la app de Android y la publica como «App Android» en Releases:
+# https://github.com/Andrese321/Hardlands-Item-search/releases/download/app-android/hardlands-objetos.apk
+name: App Android
+
+on:
+  push:
+    branches: [claude/minecraft-bedrock-item-finder-x48bdu]
+    paths:
+      - 'android/**'
+      - 'js/**'
+      - 'css/**'
+      - 'icons/**'
+      - 'data/names_es.json'
+      - 'index.html'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Probar el motor
+        working-directory: android
+        run: ./gradlew --no-daemon -p engine test
+
+      - name: Compilar la app
+        working-directory: android
+        env:
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: 1.${{ github.run_number }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Publicar el APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk hardlands-objetos.apk
+          gh release delete app-android --yes --cleanup-tag || true
+          gh release create app-android hardlands-objetos.apk \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "App Android 1.${{ github.run_number }}" \
+            --notes "Buscador de objetos con el motor nativo. Descarga hardlands-objetos.apk en el móvil e instálalo (permite instalar apps de origen desconocido). Cada versión nueva se instala encima de la anterior."

@@ -5,9 +5,13 @@ import {
 } from './search.js';
 import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
 import { contentsOf, locAt, locCount } from './itemindex.js';
+import { decodeNativeIndex } from './nativeindex.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, markSpeed, checkPreviousCrash, explainError } from './sizewarn.js';
 
 const $ = (id) => document.getElementById(id);
+
+// Dentro de la app de Android, el mundo lo lee el motor nativo (mucho más rápido).
+const native = window.HardlandsNative ?? null;
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -68,45 +72,63 @@ function toast(text) {
 function startWorker() {
   state.worker?.terminate();
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-  worker.onmessage = ({ data }) => {
-    if (data.type === 'speed') {
-      // tiempo que queda: lo que lleva la búsqueda × lo que falta / lo hecho
-      const t = Date.now();
-      if (!speedStart) speedStart = { t, p: lastProgress };
-      const done = lastProgress - speedStart.p;
-      const left = done > 0.01 ? ((t - speedStart.t) * (1 - lastProgress)) / done : null;
-      const sp = $('progress-speed');
-      sp.hidden = false;
-      sp.textContent = `⏱ ${data.text}` + (left != null ? ` · queda aprox. ${leftText(left)}` : '');
-      markSpeed(data.text);
-    } else if (data.type === 'progress') {
-      lastProgress = data.value;
-      $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
-      markProgress(data.value, data.detail);
-    } else if (data.type === 'status') {
-      $('progress-status').textContent = data.text;
-      markStatus(data.text);
-      speedStart = null; // fase nueva: el cálculo del tiempo que queda empieza de cero
-      lastProgress = 0;
-    } else if (data.type === 'choose') {
-      chooseWorld(data.worlds);
-    } else if (data.type === 'done') {
-      markDone();
-      worker.terminate();
-      state.worker = null;
-      onIndex(data.index, true);
-    } else if (data.type === 'error') {
-      worker.terminate();
-      state.worker = null;
-      showError(data.message);
-    }
-  };
+  worker.onmessage = ({ data }) => onScanMessage(data, worker);
   worker.onerror = (e) => {
     showError('Error interno: ' + (e.message || 'el navegador no pudo ejecutar el lector.') +
       ' Prueba con una versión reciente de Chrome, Safari o Firefox.');
   };
   state.worker = worker;
   return worker;
+}
+
+/** Mensajes del lector (el worker de la página o el motor nativo de la app). */
+function onScanMessage(data, worker = null) {
+  if (data.type === 'speed') {
+    // tiempo que queda: lo que lleva la búsqueda × lo que falta / lo hecho
+    const t = Date.now();
+    if (!speedStart) speedStart = { t, p: lastProgress };
+    const done = lastProgress - speedStart.p;
+    const left = done > 0.01 ? ((t - speedStart.t) * (1 - lastProgress)) / done : null;
+    const sp = $('progress-speed');
+    sp.hidden = false;
+    sp.textContent = `⏱ ${data.text}` + (left != null ? ` · queda aprox. ${leftText(left)}` : '');
+    markSpeed(data.text);
+  } else if (data.type === 'progress') {
+    lastProgress = data.value;
+    $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
+    markProgress(data.value, data.detail);
+  } else if (data.type === 'status') {
+    $('progress-status').textContent = data.text;
+    markStatus(data.text);
+    speedStart = null; // fase nueva: el cálculo del tiempo que queda empieza de cero
+    lastProgress = 0;
+  } else if (data.type === 'choose') {
+    chooseWorld(data.worlds);
+  } else if (data.type === 'done') {
+    markDone();
+    worker?.terminate();
+    state.worker = null;
+    if (data.index) onIndex(data.index, true);
+    else loadNativeIndex(data.url);
+  } else if (data.type === 'cancelled') {
+    markDone();
+    show('screen-load');
+  } else if (data.type === 'error') {
+    worker?.terminate();
+    state.worker = null;
+    showError(data.message);
+  }
+}
+
+async function loadNativeIndex(url) {
+  $('progress-status').textContent = 'Abriendo el índice…';
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    onIndex(decodeNativeIndex(await res.arrayBuffer()), true);
+  } catch (e) {
+    showError('No se pudo abrir el índice creado por la app: ' + (e?.message || e));
+  }
 }
 
 let speedStart = null;
@@ -135,7 +157,8 @@ function chooseWorld(worlds) {
         class: 'btn',
         onclick: () => {
           show('screen-progress');
-          state.worker.postMessage({ type: 'scan', prefix });
+          if (native) native.scan(prefix);
+          else state.worker.postMessage({ type: 'scan', prefix });
         },
       }, prefix.replace(/\/$/, '') || '(carpeta principal)'),
     ),
@@ -260,6 +283,45 @@ $('input-folder').addEventListener('change', async (e) => {
   markStart('la carpeta del mundo', size);
   beginScan({ type: 'open', files, area, entities: $('opt-entities').checked });
 });
+
+// En la app: los botones abren el selector de Android y lee el motor nativo.
+function setupNative() {
+  document.body.classList.add('native');
+  const zipBtn = $('input-zip').parentElement;
+  zipBtn.lastChild.textContent = ' Abrir archivo .mcworld o .zip';
+  $('btn-cancel').hidden = false;
+  for (const [id, kind] of [['input-zip', 'zip'], ['input-folder', 'folder']]) {
+    $(id).addEventListener('click', (e) => {
+      e.preventDefault();
+      const area = readArea();
+      if (area === undefined) return;
+      speedStart = null;
+      lastProgress = 0;
+      $('progress-speed').hidden = true;
+      show('screen-progress');
+      $('progress-bar').style.width = '0%';
+      $('progress-status').textContent = 'Elige el mundo…';
+      native.open(kind, JSON.stringify({ area, entities: $('opt-entities').checked }));
+    });
+  }
+  window.hlNativeEvent = (data) => onScanMessage(data);
+  const hint = document.querySelector('.size-hint');
+  hint.replaceChildren('📱 App de Android: lee el mundo con el motor nativo, mucho más rápido que el navegador. ' +
+    'Las otras herramientas (chunks, archivos, semilla) están en ',
+  h('a', { href: 'https://andrese321.github.io/Hardlands-Item-search/' }, 'la página web'), '.');
+  try {
+    const v = $('app-version');
+    v.textContent += ` · app ${native.version()}`;
+  } catch {
+    /* sin versión */
+  }
+  $('btn-cancel').addEventListener('click', () => {
+    $('progress-status').textContent = 'Cancelando…';
+    native.cancel();
+  });
+}
+if (native) setupNative();
+else if (/Android/i.test(navigator.userAgent)) $('app-hint').hidden = false;
 
 $('btn-error').addEventListener('click', () => {
   $('error').hidden = true;
@@ -653,7 +715,7 @@ async function init() {
   checkPreviousCrash();
   restoreArea();
   refreshCached();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  if (!native && 'serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }

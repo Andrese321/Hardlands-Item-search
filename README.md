@@ -140,6 +140,36 @@ Cómo se calcula:
 - Vale para terreno generado en 1.18 o posterior, y es una predicción: el juego puede no generar
   alguna estructura por el terreno.
 
+## App de Android (más rápida)
+
+En Chrome para Android leer el archivo es lento (cada lectura pasa por el navegador y todo se
+descomprime en JavaScript): un mundo de 8,6 GB tardaba unos 30–60 minutos. La app de Android hace
+lo mismo con código nativo:
+
+- **Descarga:** <https://github.com/Andrese321/Hardlands-Item-search/releases/download/app-android/hardlands-objetos.apk>
+  (Android 8 o posterior; hay que permitir instalar apps de origen desconocido). La compila GitHub
+  sola (`.github/workflows/android.yml`) cada vez que cambia algo y cada versión se instala encima
+  de la anterior. En la web, en Android, sale un enlace a la descarga.
+- **Interfaz:** es la misma página del buscador, copiada dentro de la app. Solo está el buscador de
+  objetos; chunks, archivos y semilla siguen en la web.
+- **Motor nativo** (`android/engine`, Kotlin sin Android): lector de ZIP (lecturas directas del
+  fichero, `java.util.zip.Inflater`), LevelDB (MANIFEST, tablas mezcladas por nivel, .log en dos
+  pasadas), NBT y extracción de objetos. Es la misma lógica que `js/`, y da **exactamente el mismo
+  índice**: comprobado montón a montón con todos los mundos de prueba (también el de 5 GB, con y sin
+  entidades, con zona en el mundo normal y en el Nether). En un ordenador, 3–5 veces más rápido que
+  la versión web.
+- El índice pasa a la página como un fichero binario (`js/nativeindex.js` lo lee); luego se guarda
+  como siempre, así que el último mundo se abre al instante.
+- Abre **.zip / .mcworld** o la **carpeta del mundo** (con el selector de Android, sin el límite de
+  Chrome con miles de ficheros). Los .tar.gz, en la web.
+
+Compilar y probar el motor en un ordenador (Java 17+):
+
+```
+cd android/engine && gradle test
+gradle installDist && build/install/engine/bin/engine mundo.zip indice.bin [--entidades] [--zona x,z,r,dim]
+```
+
 ## Privacidad y seguridad
 
 El mundo se lee **solo en tu dispositivo** (en el navegador). No se sube a ningún servidor
@@ -237,6 +267,9 @@ js/nbt.js               lector de NBT little-endian
 js/world.js             extracción de objetos (contenedores, entidades, jugadores)
 js/itemindex.js         lista compacta de objetos (columnas numéricas: millones de montones en pocos MB)
 js/search.js            búsqueda exacta/parecida, nombres y encantamientos
+js/nativeindex.js       lee el índice que crea la app de Android
+android/engine/          motor nativo (Kotlin): zip, LevelDB, NBT, objetos
+android/app/             app de Android (WebView con esta interfaz + motor nativo)
 chunks.html             herramienta de borrar chunks
 js/chunks.js            análisis de chunks y creación del registro de borrado
 js/chunks-app.js        interfaz y mapa de la herramienta de chunks

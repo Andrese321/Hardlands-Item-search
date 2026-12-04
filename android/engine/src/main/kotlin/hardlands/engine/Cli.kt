@@ -1,0 +1,50 @@
+package hardlands.engine
+
+import java.io.File
+
+/**
+ * Para probar el motor en el ordenador:
+ *   mundo.zip|carpeta salida.bin [--entidades] [--zona x,z,r,dim] [--mundo prefijo]
+ */
+fun main(args: Array<String>) {
+    if (args.size < 2) {
+        System.err.println("uso: mundo.zip|carpeta salida.bin [--entidades] [--zona x,z,r,dim] [--mundo prefijo]")
+        System.exit(2)
+    }
+    val input = File(args[0])
+    val out = File(args[1])
+    var entities = false
+    var area: Area? = null
+    var prefix: String? = null
+    var i = 2
+    while (i < args.size) {
+        when (args[i]) {
+            "--entidades" -> entities = true
+            "--zona" -> {
+                val v = args[++i].split(',').map { it.trim().toInt() }
+                area = Area(v[0], v[1], v[2], v.getOrElse(3) { 0 })
+            }
+            "--mundo" -> prefix = args[++i]
+        }
+        i++
+    }
+    Perf.reset()
+    val files = if (input.isDirectory) folderFiles(input) else ZipArchive.open(input).files()
+    val worlds = findWorlds(files.map { it.path })
+    if (worlds.isEmpty()) throw EngineException("No se encontró ningún mundo.")
+    val world = prefix ?: worlds[0]
+    var last = 0L
+    val index = scanWorld(files, world, area, entities, object : ScanListener {
+        override fun progress(p: Double, detail: String?) {
+            val t = System.currentTimeMillis()
+            if (t - last > 2000) {
+                last = t
+                System.err.println(String.format("%5.1f %% %s", p * 100, detail ?: ""))
+            }
+        }
+        override fun status(text: String) = System.err.println(text)
+    })
+    index.timing = Perf.text()
+    out.outputStream().use { index.write(it) }
+    System.err.println("${index.items.size} montones, ${index.places.size} sitios · ${index.timing}")
+}

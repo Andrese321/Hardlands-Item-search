@@ -562,3 +562,7 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
 .cd-box[open] > summary .cd-name::before { content: '▾ '; }
 .cd-box > summary .cd-inside { color: var(--muted); font-size: 0.85rem; }
 .cd-hit > .cd-row, .cd-row.cd-hit { background: var(--surface-2); border-radius: 6px; }
+
+/* Dentro de la app de Android solo está el buscador de objetos. */
+body.native .appnav { display: none; }
+.app-hint { margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
