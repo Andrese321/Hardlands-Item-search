@@ -12,6 +12,12 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
 - **Entidades:** objetos tirados en el suelo, vagonetas con cofre, burros/llamas con cofre, soportes de armadura, mobs con objetos…
 - Tiene botones para copiar las coordenadas o el comando `/tp`, incluido el del Nether y el End.
 - Filtros por tipo (contenedores / jugadores / entidades), por dimensión y por jugador.
+- **Ver qué hay dentro:** cada resultado tiene «Ver qué hay aquí» / «Ver contenido»: todo lo que hay
+  en ese cofre, barril, entidad o inventario, con cada **shulker** (o bolsa) desplegable con lo que
+  lleva dentro; se abre sola la que tiene lo buscado. En *Jugadores*, «Ver inventario y cofre de
+  Ender» enseña inventario, armadura, mano secundaria y cofre de Ender de esa persona.
+- **Varias cosas a la vez:** separadas por comas, p. ej. `shulker azul, shulker negra`. «Netherita»
+  también encuentra lo que en la traducción oficial es «inframundita».
 - **Buscar alrededor de un punto:** antes de abrir el mundo eliges X, Z, dimensión y un radio de
   hasta **8000 bloques** (o todo el mundo). Solo se buscan los contenedores, entidades y jugadores
   dentro del círculo y los resultados salen del más cercano al más lejano, con la distancia.

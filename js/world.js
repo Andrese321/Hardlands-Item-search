@@ -295,23 +295,24 @@ function itemInfo(o) {
  * shulker dentro de un cofre). `section` = clave de primer nivel
  * (Inventory, Armor, EnderChestInventory, Items...).
  */
-export function collectItems(node, emit, via = [], section = null, depth = 0) {
+export function collectItems(node, emit, via = [], section = null, depth = 0, parent = -1) {
   if (depth > 64 || node === null || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    for (const el of node) if (el && typeof el === 'object') collectItems(el, emit, via, section, depth + 1);
+    for (const el of node) if (el && typeof el === 'object') collectItems(el, emit, via, section, depth + 1, parent);
     return;
   }
   if (isItem(node)) {
-    emit(itemInfo(node), via, section);
+    // emit devuelve el número del montón: lo que hay dentro (shulker, bolsa…) lo apunta como «padre»
+    const me = emit(itemInfo(node), via, section, parent);
     const inner = [...via, node.Name];
     for (const [k, v] of Object.entries(node)) {
-      if (v && typeof v === 'object' && !EXCLUDED_KEYS.has(k)) collectItems(v, emit, inner, section, depth + 1);
+      if (v && typeof v === 'object' && !EXCLUDED_KEYS.has(k)) collectItems(v, emit, inner, section, depth + 1, me ?? -1);
     }
     return;
   }
   for (const [k, v] of Object.entries(node)) {
     if (!v || typeof v !== 'object' || EXCLUDED_KEYS.has(k)) continue;
-    collectItems(v, emit, via, section ?? k, depth + 1);
+    collectItems(v, emit, via, section ?? k, depth + 1, parent);
   }
 }
 
@@ -370,10 +371,10 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   const players = [];
   const stats = { containers: 0, entities: 0, players: 0, lootChests: 0, stacks: 0, total: 0, errors: 0 };
 
-  const add = (info, loc, via) => {
-    items.add(info, loc, via);
+  const add = (info, loc, via, parent) => {
     stats.stacks++;
     stats.total += info.count;
+    return items.add(info, loc, via, parent);
   };
 
   // Tipos de entidad con objetos (solo para el diagnóstico si la página se cierra).
@@ -386,12 +387,12 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
     const type = typeof nbt.identifier === 'string' ? nbt.identifier : 'desconocida';
     const pos = floorPos(nbt.Pos);
     let loc = -1;
-    collectItems(nbt, (info, via) => {
+    collectItems(nbt, (info, via, section, parent) => {
       if (loc < 0) {
         const label = typeof nbt.CustomName === 'string' && nbt.CustomName ? nbt.CustomName : undefined;
         loc = places.add({ kind: 'entity', type, dim, x: pos?.[0], y: pos?.[1], z: pos?.[2], label });
       }
-      add(info, loc, via);
+      return add(info, loc, via, parent);
     });
     if (loc >= 0) {
       stats.entities++;
@@ -427,12 +428,12 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
           if (area && !inArea(area, dim, x, z)) continue;
           if (be.LootTable && !(Array.isArray(be.Items) && be.Items.length)) stats.lootChests++;
           let loc = -1;
-          collectItems(be, (info, via) => {
+          collectItems(be, (info, via, section, parent) => {
             if (loc < 0) {
               const label = typeof be.CustomName === 'string' && be.CustomName ? be.CustomName : undefined;
               loc = places.add({ kind: 'container', type, dim, x, y, z, label });
             }
-            add(info, loc, via);
+            return add(info, loc, via, parent);
           });
           if (loc >= 0) stats.containers++;
         }
@@ -483,16 +484,16 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
       if (area && !inArea(area, dim, player.x, player.z)) return;
       players.push(player);
       stats.players++;
-      collectItems(nbt, (info, via, section) => {
+      collectItems(nbt, (info, via, section, parent) => {
         const lk = `${k}|${section}`;
         let loc = playerLoc.get(lk);
         if (loc === undefined) {
           loc = places.add({ kind: 'player', player: k, section: section || 'Inventory', dim, x: player.x, y: player.y, z: player.z });
           playerLoc.set(lk, loc);
         }
-        add(info, loc, via);
         player.stacks++;
         player.total += info.count;
+        return add(info, loc, via, parent);
       });
     }
   };

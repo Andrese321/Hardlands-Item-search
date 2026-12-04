@@ -4,6 +4,7 @@ import {
   DIMENSIONS, CONTAINERS, PLAYER_SECTIONS, EXACT,
 } from './search.js';
 import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
+import { contentsOf, locAt, locCount } from './itemindex.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError } from './sizewarn.js';
 
 const $ = (id) => document.getElementById(id);
@@ -351,7 +352,74 @@ function itemTags(items) {
   return tags;
 }
 
-function renderPlace(place) {
+// ---------------------------------------------------------------- contenido
+
+/** Lo que hay dentro de una shulker (o bolsa), sumando lo de dentro de lo de dentro. */
+function insideTotal(node) {
+  return node.children.reduce((n, c) => n + c.item.count + insideTotal(c), 0);
+}
+
+function contentsList(nodes, hitId) {
+  const has = (n) => n.item.id === hitId || n.children.some(has);
+  const sorted = [...nodes].sort((a, b) => (b.children.length > 0) - (a.children.length > 0));
+  return h('ul', { class: 'cd-list' }, sorted.map((node) => {
+    const it = node.item;
+    const row = (extra) => h('div', { class: 'cd-row' + (it.id === hitId ? ' cd-hit' : '') },
+      h('span', { class: 'cd-n' }, '×' + fmt.format(it.count)),
+      h('span', { class: 'cd-name' }, itemLabel(it.id, state.names), extra, h('div', {}, itemTags([it]))));
+    if (!node.children.length) return h('li', {}, row(null));
+    const n = node.children.length;
+    const box = h('details', { class: 'cd-box' },
+      h('summary', {}, row(h('span', { class: 'cd-inside' },
+        ` · dentro: ${n === 1 ? '1 montón' : `${fmt.format(n)} montones`}, ${fmt.format(insideTotal(node))} objetos`))),
+      contentsList(node.children, hitId));
+    // se abre sola si dentro está lo que se buscaba (o si es la única)
+    if ((hitId && node.children.some(has)) || nodes.length === 1) box.open = true;
+    return h('li', {}, box);
+  }));
+}
+
+/** Muestra lo que hay en uno o varios sitios: [{ heading?, loc }]. */
+function openContents(title, subtitle, sections, hitId = null) {
+  $('cd-title').textContent = title;
+  $('cd-sub').replaceChildren(...[].concat(subtitle ?? []));
+  const body = [];
+  let any = false;
+  for (const { heading, loc } of sections) {
+    const roots = contentsOf(state.index, loc);
+    if (!roots.length) continue;
+    any = true;
+    if (heading) body.push(h('div', { class: 'cd-section' }, heading));
+    body.push(contentsList(roots, hitId));
+  }
+  if (!any) body.push(h('div', { class: 'empty' }, 'Aquí no hay objetos.'));
+  $('cd-body').replaceChildren(...body);
+  const d = $('contents');
+  if (!d.open) d.showModal();
+  $('cd-body').scrollTop = 0;
+  d.scrollTop = 0;
+}
+
+$('cd-close').addEventListener('click', () => $('contents').close());
+$('contents').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close(); // toque fuera del recuadro
+});
+
+/** Inventario, armadura, cofre de Ender… de un jugador. */
+function openPlayer(id) {
+  const order = ['Inventory', 'Armor', 'Offhand', 'Mainhand', 'EnderChestInventory', 'PlayerUIItems'];
+  const sections = [];
+  for (let i = 0; i < locCount(state.index); i++) {
+    const loc = locAt(state.index, i);
+    if (loc.kind === 'player' && loc.player === id) sections.push({ loc: i, section: loc.section, heading: PLAYER_SECTIONS[loc.section] ?? loc.section });
+  }
+  const rank = (s) => (order.includes(s) ? order.indexOf(s) : order.length);
+  sections.sort((a, b) => rank(a.section) - rank(b.section));
+  const p = state.index.players.find((x) => x.id === id);
+  openContents(playerName(id), p ? ['Última posición: ', coords(p) ?? '—', ` · ${dimName(p.dim)}`] : null, sections);
+}
+
+function renderPlace(place, hitId = null) {
   const { loc, via, count, items } = place;
   const detail = [];
   if (loc.kind === 'player') {
@@ -369,11 +437,16 @@ function renderPlace(place) {
     h('div', { class: 'place-title' }, placeTitle(loc)),
     h('div', { class: 'place-count' }, '×' + fmt.format(count)),
     h('div', { class: 'place-detail' }, ...detail, tags.length ? h('div', {}, tags) : null),
-    loc.x != null
-      ? h('div', { class: 'place-actions' },
-        h('button', { class: 'btn small', onclick: () => copy(`${loc.x} ${loc.y} ${loc.z}`) }, 'Copiar coordenadas'),
-        h('button', { class: 'btn small', onclick: () => copy(tpCommand(loc)) }, 'Copiar /tp'))
-      : null,
+    h('div', { class: 'place-actions' },
+      h('button', {
+        class: 'btn small',
+        onclick: () => {
+          if (loc.kind === 'player') return openPlayer(loc.player);
+          openContents(placeTitle(loc), [coords(loc) ?? 'Posición desconocida', ` · ${dimName(loc.dim)}`], [{ loc: place.locId }], hitId);
+        },
+      }, via.length ? 'Ver contenido' : loc.kind === 'player' ? 'Ver inventario' : 'Ver qué hay aquí'),
+      loc.x != null ? h('button', { class: 'btn small', onclick: () => copy(`${loc.x} ${loc.y} ${loc.z}`) }, 'Copiar coordenadas') : null,
+      loc.x != null ? h('button', { class: 'btn small', onclick: () => copy(tpCommand(loc)) }, 'Copiar /tp') : null),
   );
 }
 
@@ -400,7 +473,7 @@ function renderGroup(g) {
   const more = h('button', { class: 'btn more' });
   const renderMore = () => {
     const next = places.slice(shown, shown + PAGE);
-    list.append(...next.map(renderPlace));
+    list.append(...next.map((p) => renderPlace(p, g.id)));
     shown += next.length;
     more.hidden = shown >= places.length;
     more.textContent = `Ver más (${fmt.format(places.length - shown)} lugares restantes)`;
@@ -526,6 +599,7 @@ function renderPlayers() {
               runSearch();
             },
           }, 'Ver sus objetos'),
+          h('button', { class: 'btn small', onclick: () => openPlayer(p.id) }, 'Ver inventario y cofre de Ender'),
           h('button', {
             class: 'btn small',
             onclick: () => {

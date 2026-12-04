@@ -541,3 +541,23 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
 #area-scale-info { margin: 4px 0 0 26px; }
 .area-note { margin: 6px 0 0; }
 .dist { color: var(--muted); }
+
+/* Contenido de un cofre, una shulker o un jugador */
+.contents-dialog { width: min(640px, calc(100vw - 16px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); }
+.contents-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.cd-head { position: sticky; top: 0; display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 14px 16px 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.cd-head h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.cd-head p { margin: 4px 0 0; }
+.cd-body { padding: 8px 16px 16px; }
+.cd-section { margin: 12px 0 4px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.cd-list { list-style: none; margin: 0; padding: 0; }
+.cd-list .cd-list { margin-left: 10px; padding-left: 10px; border-left: 2px solid var(--border); }
+.cd-row { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--surface-2); }
+.cd-row .cd-n { min-width: 3.2em; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.cd-row .cd-name { flex: 1; overflow-wrap: anywhere; }
+.cd-box > summary { list-style: none; cursor: pointer; }
+.cd-box > summary::-webkit-details-marker { display: none; }
+.cd-box > summary .cd-name::before { content: '▸ '; color: var(--muted); }
+.cd-box[open] > summary .cd-name::before { content: '▾ '; }
+.cd-box > summary .cd-inside { color: var(--muted); font-size: 0.85rem; }
+.cd-hit > .cd-row, .cd-row.cd-hit { background: var(--surface-2); border-radius: 6px; }

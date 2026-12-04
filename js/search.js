@@ -142,6 +142,15 @@ const MIN_SCORE = 0.55;
 /**
  * Prepara textos de búsqueda para un índice (una vez por mundo).
  */
+// Nombres que se usan al hablar aunque la traducción oficial sea otra.
+const WORD_ALIASES = [[/inframundita/g, 'netherita'], [/inframundo/g, 'nether']];
+function aliasesOf(label) {
+  const n = normalize(label);
+  const out = [];
+  for (const [re, word] of WORD_ALIASES) if (re.test(n)) out.push(n.replace(re, word));
+  return out.filter((t) => t !== n);
+}
+
 export function prepare(index, names) {
   const ids = new Map();
   for (const id of index.items.ids) {
@@ -149,7 +158,7 @@ export function prepare(index, names) {
       const label = itemLabel(id, names);
       ids.set(id, {
         label,
-        texts: [...new Set([normalize(label), normalize(prettyId(id)), normalize(id)])],
+        texts: [...new Set([normalize(label), normalize(prettyId(id)), normalize(id), ...aliasesOf(label)])],
       });
     }
   }
@@ -164,13 +173,16 @@ function enchantText(ench) {
  * @returns Array<{id,label,score,exact,reason,total,records:[número de montón...]}>
  */
 export function search(index, prepared, query, filters = {}) {
-  const q = normalize(query);
+  // Varias cosas a la vez separadas por comas: «shulker azul, shulker negra».
+  const parts = String(query).split(',').map(normalize).filter(Boolean);
+  const q = parts.join(' ');
+  const best = (text) => Math.max(...parts.map((p) => score(p, text)));
   const { kind = 'all', dim = 'all', player = null } = filters;
   if (!q && !player) return [];
 
   const idScores = new Map();
   for (const [id, { texts }] of prepared.ids) {
-    idScores.set(id, q ? Math.max(...texts.map((t) => score(q, t))) : 1);
+    idScores.set(id, q ? Math.max(...texts.map(best)) : 1);
   }
   // Puntuación por número de tipo (columna `id` de la lista compacta).
   const { ids, id: idCol, loc: locCol, extra } = index.items;
@@ -190,14 +202,14 @@ export function search(index, prepared, query, filters = {}) {
     let s = base;
     let reason = null;
     if (q && ex?.name) {
-      const cs = score(q, normalize(ex.name));
+      const cs = best(normalize(ex.name));
       if (cs > s) {
         s = cs;
         reason = 'name';
       }
     }
     if (q && ex?.ench && s < EXACT) {
-      const es = score(q, enchantText(ex.ench));
+      const es = best(enchantText(ex.ench));
       if (es >= 0.78 && es * 0.95 > s) {
         s = es * 0.95;
         reason = 'ench';
@@ -236,7 +248,7 @@ export function groupByPlace(index, records) {
     const key = via ? loc + '|' + via.join('>') : loc;
     let p = places.get(key);
     if (!p) {
-      p = { loc: locAt(index, loc), via: via || [], count: 0, items: [] };
+      p = { locId: loc, loc: locAt(index, loc), via: via || [], count: 0, items: [] };
       places.set(key, p);
     }
     p.count += count;

@@ -12,7 +12,12 @@ async function files() {
   const zip = await openZip(zipBlob);
   return zip.entries.map((e) => ({ path: e.name, size: e.size, read: () => zip.read(e) }));
 }
-const norm = (idx) => itemsOf(idx).map((it) => JSON.stringify({ ...it, loc: locAt(idx, it.loc) })).sort();
+// el «padre» (shulker que lo contiene) se compara por su contenido, no por su número
+const norm = (idx) => {
+  const all = itemsOf(idx);
+  const plain = (it) => ({ ...it, loc: locAt(idx, it.loc), parent: it.parent != null ? `${all[it.parent].id}@${JSON.stringify(locAt(idx, all[it.parent].loc))}` : undefined });
+  return all.map((it) => JSON.stringify(plain(it))).sort();
+};
 
 test('zona: validación y geometría del círculo', () => {
   assert.equal(MAX_RADIUS, 8000);
@@ -46,9 +51,7 @@ test('alrededor de un punto: solo lo de dentro del círculo, lo más cercano pri
     for (const r of [1, 30, 500, 8000]) {
       const area = { x: loc.x + 3, z: loc.z - 2, r, dim: loc.dim };
       const z = await scanWorld(f, prefix, { area });
-      const expected = itemsOf(full)
-        .filter((it) => { const l = locAt(full, it.loc); return inArea(area, l.dim, l.x, l.z); })
-        .map((it) => JSON.stringify({ ...it, loc: locAt(full, it.loc) })).sort();
+      const expected = norm(full).filter((j) => { const l = JSON.parse(j).loc; return inArea(area, l.dim, l.x, l.z); });
       assert.deepEqual(norm(z), expected, `zona ${JSON.stringify(area)}`);
       assert.deepEqual(z.players.map((p) => p.id), full.players.filter((p) => inArea(area, p.dim, p.x, p.z)).map((p) => p.id));
       assert.deepEqual(z.area, area);

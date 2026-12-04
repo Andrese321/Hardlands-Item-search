@@ -117,7 +117,7 @@
 
       <div id="tab-search">
         <div class="searchbox">
-          <input id="query" type="search" placeholder="Nombre del objeto (p. ej. diamante, elytra…)" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+          <input id="query" type="search" placeholder="Objeto (p. ej. diamante) o varios: shulker azul, shulker negra" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         </div>
         <div class="filters">
           <div class="chips" id="kind-chips">
@@ -151,6 +151,17 @@
       <button id="btn-error" class="btn">Volver</button>
     </div>
   </main>
+
+  <dialog id="contents" class="contents-dialog" aria-labelledby="cd-title">
+    <div class="cd-head">
+      <div>
+        <h3 id="cd-title"></h3>
+        <p id="cd-sub" class="small muted"></p>
+      </div>
+      <button id="cd-close" class="btn small" type="button">Cerrar</button>
+    </div>
+    <div id="cd-body" class="cd-body"></div>
+  </dialog>
 
   <footer id="app-version" class="version"></footer>
   <div id="toast" class="toast" hidden></div>

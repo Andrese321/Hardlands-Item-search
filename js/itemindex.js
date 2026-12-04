@@ -37,7 +37,8 @@ export function itemBuilder() {
       return n;
     },
     /** info = { id, count, damage?, name?, ench? } */
-    add(info, location, via) {
+    /** Devuelve el número del montón. parent = montón que lo contiene (shulker, bolsa…) o -1. */
+    add(info, location, via, parent = -1) {
       if (n === cap) grow();
       let k = idOf.get(info.id);
       if (k === undefined) {
@@ -49,21 +50,24 @@ export function itemBuilder() {
       id[n] = k;
       count[n] = Math.min(info.count, 0xffff);
       loc[n] = location;
-      if (info.damage || info.name || info.ench || (via && via.length)) {
+      const inside = parent != null && parent >= 0;
+      if (info.damage || info.name || info.ench || (via && via.length) || inside) {
         const e = {};
         if (info.damage) e.damage = info.damage;
         if (info.name) e.name = info.name;
         if (info.ench) e.ench = info.ench;
         if (via && via.length) e.via = via;
+        if (inside) e.parent = parent;
         extra.set(n, e);
       }
-      n++;
+      return n++;
     },
     /** Quita los montones de los sitios de `drop` (Set). Devuelve cuántos y su total. */
     dropLocs(drop) {
       let w = 0;
       let total = 0;
       const moved = new Map();
+      const newIndex = new Int32Array(n).fill(-1);
       for (let r = 0; r < n; r++) {
         if (drop.has(loc[r])) {
           total += count[r];
@@ -72,6 +76,7 @@ export function itemBuilder() {
         id[w] = id[r];
         count[w] = count[r];
         loc[w] = loc[r];
+        newIndex[r] = w;
         const e = extra.get(r);
         if (e) moved.set(w, e);
         w++;
@@ -79,7 +84,11 @@ export function itemBuilder() {
       const stacks = n - w;
       n = w;
       extra.clear();
-      for (const [k, e] of moved) extra.set(k, e);
+      for (const [k, e] of moved) {
+        // el contenedor está en el mismo sitio, así que se queda o se va con él
+        if (e.parent != null) e.parent = newIndex[e.parent];
+        extra.set(k, e);
+      }
       return { stacks, total };
     },
     done() {
@@ -183,6 +192,39 @@ export function itemAt(index, i) {
   const e = it.extra.get(i);
   const o = { id: it.ids[it.id[i]], count: it.count[i], loc: it.loc[i] };
   return e ? Object.assign(o, e) : o;
+}
+
+/**
+ * Todo lo que hay en el sitio `loc` como árbol: [{ i, item, children: [...] }].
+ * Lo de dentro de una shulker (o bolsa) cuelga de ella. Índices guardados con
+ * versiones anteriores no tienen «parent»: entonces se agrupa por el camino
+ * `via` (si hay varias shulkers iguales, su contenido sale junto).
+ */
+export function contentsOf(index, loc) {
+  const L = index.items.loc;
+  const nodes = new Map();
+  const order = [];
+  for (let i = 0; i < L.length; i++) {
+    if (L[i] !== loc) continue;
+    const node = { i, item: itemAt(index, i), children: [] };
+    nodes.set(i, node);
+    order.push(node);
+  }
+  const roots = [];
+  const byPath = new Map(); // respaldo sin «parent»: camino de ids → nodo
+  for (const node of order) {
+    const via = node.item.via || [];
+    if (!via.length) byPath.set(node.item.id, byPath.get(node.item.id) ?? node);
+  }
+  for (const node of order) {
+    const { parent, via } = node.item;
+    let up = parent != null && parent >= 0 ? nodes.get(parent) : null;
+    if (!up && via && via.length) up = byPath.get(via.join('>')) ?? null;
+    if (up && up !== node) up.children.push(node);
+    else roots.push(node);
+    if (via && via.length && !byPath.has([...via, node.item.id].join('>'))) byPath.set([...via, node.item.id].join('>'), node);
+  }
+  return roots;
 }
 
 /** Todos los montones como objetos (solo para pruebas y mundos pequeños). */
