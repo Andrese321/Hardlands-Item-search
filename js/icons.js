@@ -10,6 +10,7 @@
 //   ["b", arriba, lado, frente] bloque dibujado como un cubo
 
 import { openZip } from './zip.js';
+import { RENAMED } from './search.js';
 
 const CELL = 32;
 const COLS = 32;
@@ -92,7 +93,7 @@ export function iconCell(id) {
   if (!current) return -1;
   const short = id.startsWith('minecraft:') ? id.slice(10) : id.includes(':') ? null : id;
   if (short == null) return -1;
-  return current.map.get(short) ?? -1;
+  return current.map.get(short) ?? current.map.get(RENAMED[short]) ?? -1;
 }
 
 // ---------------------------------------------------------------- leer el paquete

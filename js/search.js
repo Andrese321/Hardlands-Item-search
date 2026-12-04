@@ -101,11 +101,18 @@ function techLabel(s, items) {
   return null;
 }
 
+// Identificadores antiguos que el juego ha cambiado de nombre (los objetos guardados
+// hace tiempo pueden seguir con el viejo hasta que se vuelven a cargar).
+export const RENAMED = {
+  chain: 'iron_chain', scute: 'turtle_scute', grass: 'grass_block', tallgrass: 'short_grass',
+  yellow_flower: 'dandelion', red_flower: 'poppy', reeds: 'sugar_cane',
+};
+
 export function itemLabel(id, names) {
   if (!id.startsWith('minecraft:')) return prettyId(id);
   const s = shortId(id);
   const items = names?.items ?? {};
-  return items[s] || techLabel(s, items) || prettyId(id);
+  return items[s] || items[RENAMED[s]] || techLabel(s, items) || prettyId(id);
 }
 
 export function entityLabel(id, names) {

@@ -7,6 +7,7 @@ import { saveIndex, loadIndex, getAliases, setAlias, getGamertags, addGamertags 
 import { contentsOf, locAt, locCount } from './itemindex.js';
 import { decodeNativeIndex } from './nativeindex.js';
 import { mcText } from './mctext.js';
+import { xuidForms } from './md5.js';
 import { loadAtlas, importPackFile, importPackBin, clearAtlas, atlasInfo } from './icons.js';
 import { setupInventory, inventoryGrid, itemIcon } from './inventory.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, markSpeed, checkPreviousCrash, explainError } from './sizewarn.js';
@@ -401,11 +402,25 @@ async function refreshCached() {
 // ---------------------------------------------------------------- búsqueda
 
 let gamertags = getGamertags();
+let byForm = null; // cada forma en que puede estar guardado un XUID → {xuid, name}
+
+function gamertagForms() {
+  if (!byForm) {
+    byForm = new Map();
+    for (const [xuid, name] of Object.entries(gamertags)) for (const f of xuidForms(xuid)) byForm.set(f, { xuid, name });
+  }
+  return byForm;
+}
 
 /** XUID y gamertag de un jugador del mundo, si están en el xuids.txt cargado. */
 function gamertagOf(id) {
   const p = state.index?.players.find((x) => x.id === id);
-  for (const x of p?.xuids ?? []) if (gamertags[x]) return { xuid: x, name: gamertags[x] };
+  if (!p?.xuids) return null;
+  const forms = gamertagForms();
+  for (const x of p.xuids) {
+    const g = forms.get(x.toLowerCase());
+    if (g) return g;
+  }
   return null;
 }
 
@@ -834,6 +849,7 @@ function onTextFile(data) {
 function loadXuids(text) {
   const { found, all } = addGamertags(text);
   gamertags = all;
+  byForm = null;
   const n = Object.keys(found).length;
   const known = state.index ? state.index.players.filter((p) => gamertagOf(p.id)).length : 0;
   const linked = state.index ? state.index.players.filter((p) => p.xuids?.length).length : 0;
@@ -859,7 +875,8 @@ function renderPlayers() {
         h('div', {},
           h('h3', {}, playerName(p.id)),
           h('div', { class: 'id' }, p.id),
-          gamertagOf(p.id) ? h('div', { class: 'id' }, `XUID ${gamertagOf(p.id).xuid} · ${gamertagOf(p.id).name}`) : null),
+          gamertagOf(p.id) ? h('div', { class: 'id' }, `XUID ${gamertagOf(p.id).xuid} · ${gamertagOf(p.id).name}`)
+            : p.xuids?.length ? h('div', { class: 'id' }, 'cuenta: ' + p.xuids.slice(0, 3).join(' · ')) : null),
         h('div', { class: 'place-count' }, '×' + fmt.format(p.total)),
         h('div', { class: 'place-detail' },
           'Última posición: ', coords(p) ?? '—', ` · ${dimName(p.dim)}`),
