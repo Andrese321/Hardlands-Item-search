@@ -68,9 +68,44 @@ export function prettyId(id) {
     .join(' ');
 }
 
+// Bloques «técnicos» (los que se ponen con comandos o en creativo) sin nombre en la traducción oficial.
+const TECH_NAMES = {
+  fire: 'Fuego', soul_fire: 'Fuego de almas', water: 'Agua', flowing_water: 'Agua', lava: 'Lava', flowing_lava: 'Lava',
+  bubble_column: 'Columna de burbujas', end_gateway: 'Portal de acceso del End', end_portal: 'Portal del End',
+  portal: 'Portal del Nether', redstone_wire: 'Cable de redstone', glow_stick: 'Barra luminosa',
+  moving_block: 'Bloque en movimiento', piston_arm_collision: 'Brazo de pistón', sticky_piston_arm_collision: 'Brazo de pistón pegajoso',
+  light_block: 'Bloque de luz', cave_vines: 'Enredaderas de cueva', cave_vines_head_with_berries: 'Enredaderas de cueva con bayas',
+  cave_vines_body_with_berries: 'Enredaderas de cueva con bayas', candle_cake: 'Pastel con vela', frosted_ice: 'Hielo escarchado',
+  invisible_bedrock: 'Lecho de roca invisible', border_block: 'Bloque de frontera', allow: 'Bloque Permitir', deny: 'Bloque Denegar',
+  camera: 'Cámara', reeds: 'Caña de azúcar', powder_snow: 'Nieve polvo', sweet_berry_bush: 'Arbusto de bayas dulces',
+  pitcher_crop: 'Planta de jarra (cultivo)', torchflower_crop: 'Flor antorcha (cultivo)', unknown: 'Bloque desconocido',
+  info_update: 'Bloque de actualización', info_update2: 'Bloque de actualización', reserved6: 'Bloque reservado',
+  wall_sign: 'Señal de roble', standing_sign: 'Señal de roble', wall_banner: 'Estandarte', standing_banner: 'Estandarte',
+  skull: 'Cabeza', unpowered_repeater: 'Repetidor de redstone', powered_repeater: 'Repetidor de redstone',
+  unpowered_comparator: 'Comparador', powered_comparator: 'Comparador', lit_pumpkin: 'Calabaza iluminada',
+  unlit_redstone_torch: 'Antorcha de redstone (apagada)', daylight_detector_inverted: 'Sensor de luz solar (invertido)',
+};
+
+// Nombre de un bloque técnico a partir del objeto del que viene (p. ej.
+// «item.glow_frame» → marco brillante, «spruce_wall_sign» → señal de abeto).
+function techLabel(s, items) {
+  if (TECH_NAMES[s]) return TECH_NAMES[s];
+  let m;
+  if ((m = /^item\.(.+)$/.exec(s))) return items[m[1]] ?? TECH_NAMES[m[1]];
+  if ((m = /^light_block_(\d+)$/.exec(s))) return `Bloque de luz (nivel ${m[1]})`;
+  if ((m = /^(.+)_candle_cake$/.exec(s)) && items[`${m[1]}_candle`]) return `Pastel con ${items[`${m[1]}_candle`].toLowerCase()}`;
+  if ((m = /^(.+)_(?:wall|standing)_sign$/.exec(s))) return items[`${m[1]}_sign`];
+  if ((m = /^(.+)_wall_hanging_sign$/.exec(s))) return items[`${m[1]}_hanging_sign`];
+  if ((m = /^lit_(.+)$/.exec(s)) && items[m[1]]) return `${items[m[1]]} (encendido)`;
+  if ((m = /^(.+)_wall_(banner|fan|torch|head|skull)$/.exec(s))) return items[`${m[1]}_${m[2]}`];
+  return null;
+}
+
 export function itemLabel(id, names) {
-  const ns = id.startsWith('minecraft:') ? names?.items?.[shortId(id)] : null;
-  return ns || prettyId(id);
+  if (!id.startsWith('minecraft:')) return prettyId(id);
+  const s = shortId(id);
+  const items = names?.items ?? {};
+  return items[s] || techLabel(s, items) || prettyId(id);
 }
 
 export function entityLabel(id, names) {

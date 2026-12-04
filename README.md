@@ -158,6 +158,8 @@ lo mismo con código nativo:
   índice**: comprobado montón a montón con todos los mundos de prueba (también el de 5 GB, con y sin
   entidades, con zona en el mundo normal y en el Nether). En un ordenador, 3–5 veces más rápido que
   la versión web.
+- Las tablas de la base de datos se leen y descomprimen **a la vez en varios núcleos** (hasta 6 hilos)
+  mientras el hilo principal las recorre en orden; con 1,5 millones de entidades, 7 s en vez de 14 s.
 - El índice pasa a la página como un fichero binario (`js/nativeindex.js` lo lee); luego se guarda
   como siempre, así que el último mundo se abre al instante.
 - Abre **.zip / .mcworld** o la **carpeta del mundo** (con el selector de Android, sin el límite de

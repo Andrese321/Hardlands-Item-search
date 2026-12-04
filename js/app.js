@@ -6,6 +6,7 @@ import {
 import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
 import { contentsOf, locAt, locCount } from './itemindex.js';
 import { decodeNativeIndex } from './nativeindex.js';
+import { mcText } from './mctext.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, markSpeed, checkPreviousCrash, explainError } from './sizewarn.js';
 
 const $ = (id) => document.getElementById(id);
@@ -421,6 +422,7 @@ async function copy(text) {
   }
 }
 
+/** Título de un sitio: texto, o [texto, nombre coloreado…] si tiene nombre propio. */
 function placeTitle(loc) {
   if (loc.kind === 'player') {
     return `${playerName(loc.player)} · ${PLAYER_SECTIONS[loc.section] ?? loc.section}`;
@@ -428,13 +430,13 @@ function placeTitle(loc) {
   const base = loc.kind === 'container'
     ? CONTAINERS[loc.type] ?? loc.type
     : entityLabel(loc.type, state.names);
-  return loc.label ? `${base} «${loc.label}»` : base;
+  return loc.label ? [`${base} «`, mcText(loc.label), '»'] : base;
 }
 
 function itemTags(items) {
   const tags = [];
   for (const it of items) {
-    if (it.name) tags.push(h('span', { class: 'tag' }, `«${it.name}»`));
+    if (it.name) tags.push(h('span', { class: 'tag' }, '«', mcText(it.name), '»'));
     if (it.ench) tags.push(h('span', { class: 'tag' }, it.ench.map(([id, lvl]) => enchantLabel(id, lvl)).join(', ')));
   }
   return tags;
@@ -469,7 +471,7 @@ function contentsList(nodes, hitId) {
 
 /** Muestra lo que hay en uno o varios sitios: [{ heading?, loc }]. */
 function openContents(title, subtitle, sections, hitId = null) {
-  $('cd-title').textContent = title;
+  $('cd-title').replaceChildren(...[].concat(title));
   $('cd-sub').replaceChildren(...[].concat(subtitle ?? []));
   const body = [];
   let any = false;

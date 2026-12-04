@@ -122,7 +122,7 @@ private fun inflateUnknownSize(src: ByteArray, off: Int, len: Int, nowrap: Boole
         throw EngineException("zlib: ${e.message}")
     } finally {
         inf.end()
-        Perf.add(Perf.ZIP, System.nanoTime() - t0, 0)
+        Perf.add(Perf.INFLATE, System.nanoTime() - t0, 0)
     }
 }
 
@@ -324,7 +324,7 @@ private val MAGIC = byteArrayOf(0x57, 0xfb.toByte(), 0x80.toByte(), 0x8b.toByte(
 typealias BlockFilter = (ByteArray?, ByteArray) -> Boolean
 
 /** Recorre una tabla en orden: key (sin secuencia), seq y valor (o null si es un borrado). */
-internal class TableCursor(private val file: ByteArray, private val filter: BlockFilter?) {
+internal class TableCursor(private var file: ByteArray, private val filter: BlockFilter?) {
     private val v = Varint()
     private var index: ByteArray
     private var indexPos = 0
@@ -419,8 +419,35 @@ internal class TableCursor(private val file: ByteArray, private val filter: Bloc
                 return true
             }
             block = null
-            // siguiente bloque según el índice
-            if (indexPos >= indexLimit) return false
+            val ready = prepared
+            val nb = if (ready != null) ready.removeFirstOrNull() else nextBlock()
+            if (nb == null) return false
+            block = nb
+            pos = 0
+            limit = startBlock(nb)
+            prev = ByteArray(0)
+        }
+    }
+
+    private var prepared: ArrayDeque<ByteArray>? = null
+
+    /**
+     * Descomprime ya todos los bloques que interesan (lo hace un hilo de
+     * trabajo, para que varias tablas se descompriman a la vez).
+     */
+    fun prepare(): TableCursor {
+        val list = ArrayDeque<ByteArray>()
+        while (true) list.addLast(nextBlock() ?: break)
+        prepared = list
+        file = ByteArray(0) // ya no hace falta: solo quedan los bloques descomprimidos
+        index = ByteArray(0)
+        return this
+    }
+
+    /** Siguiente bloque de datos que interesa, descomprimido; null = no quedan. */
+    private fun nextBlock(): ByteArray? {
+        while (true) {
+            if (indexPos >= indexLimit) return null
             val sep = entry(index, indexPos, indexLimit, indexPrev)
             indexPos = eNext
             indexPrev = sep
@@ -434,11 +461,7 @@ internal class TableCursor(private val file: ByteArray, private val filter: Bloc
             readVarint(index, hOff, hOff + hLen, v)
             val bo = v.value
             readVarint(index, v.pos, hOff + hLen, v)
-            val nb = readBlock(bo, v.value)
-            block = nb
-            pos = 0
-            limit = startBlock(nb)
-            prev = ByteArray(0)
+            return readBlock(bo, v.value)
         }
     }
 }
@@ -586,39 +609,117 @@ class LevelDbScanner(
     }
 
     /** Sin MANIFEST: tabla a tabla (de la más nueva a la más vieja), recordando las claves vistas. */
+    // ---- tablas leídas y descomprimidas por adelantado en varios hilos ----
+
+    private var pool: java.util.concurrent.ExecutorService? = null
+
+    private fun load(t: Table): java.util.concurrent.Future<TableCursor> {
+        val p = pool ?: java.util.concurrent.Executors.newFixedThreadPool(Perf.threads) { r ->
+            Thread(r, "hl-tablas").apply { isDaemon = true }
+        }.also { pool = it }
+        return p.submit(java.util.concurrent.Callable { TableCursor(t.f.source.readAll(), blockFilter).prepare() })
+    }
+
+    private fun stopPool() {
+        pool?.shutdownNow()
+        pool = null
+    }
+
+    /** Espera una tabla preparada; los errores salen como su causa original. */
+    private fun await(f: java.util.concurrent.Future<TableCursor>): TableCursor {
+        val t0 = Perf.now()
+        try {
+            return f.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            val c = e.cause ?: e
+            if (c is OutOfMemoryError) throw c
+            throw if (c is Exception) c else EngineException(c.toString())
+        } finally {
+            Perf.add(Perf.WAIT, Perf.now() - t0, 0)
+        }
+    }
+
+    /** Cola de tablas de un nivel (o de toda la lista), preparándose por adelantado. */
+    private inner class Ahead(val list: List<Table>, val useless: (Table) -> Boolean) {
+        private var submitted = 0
+        private val queue = ArrayDeque<Pair<Table, java.util.concurrent.Future<TableCursor>?>>()
+        private var pending = 0
+        val isEmpty get() = queue.isEmpty() && submitted >= list.size
+
+        fun topUp(force: Boolean) {
+            while (submitted < list.size && (pending < Perf.threads && outstanding < Perf.threads + 2 || (force && pending == 0))) {
+                val t = list[submitted++]
+                if (useless(t)) {
+                    queue.addLast(t to null)
+                    continue
+                }
+                queue.addLast(t to load(t))
+                pending++
+                outstanding++
+            }
+        }
+
+        /** Siguiente tabla: (tabla, cursor preparado o null si no interesa). */
+        fun take(): Pair<Table, java.util.concurrent.Future<TableCursor>?>? {
+            if (queue.isEmpty()) topUp(true)
+            val e = queue.removeFirstOrNull() ?: return null
+            if (e.second != null) {
+                pending--
+                outstanding--
+            }
+            topUp(false)
+            return e
+        }
+
+        fun cancel() {
+            for ((_, f) in queue) f?.cancel(true)
+            queue.clear()
+        }
+    }
+
+    private var outstanding = 0
+
+    /** Sin MANIFEST: tabla a tabla (de la más nueva a la más vieja), recordando las claves vistas. */
     private fun perTable(tables: List<Table>, seen: KeyTable, useless: (Table) -> Boolean) {
         var failed = 0
-        for ((i, t) in tables.withIndex()) {
-            if (shouldStop()) throw ScanStopped()
-            if (useless(t)) {
-                done += t.f.size
-                continue
-            }
-            onProgress(done.toDouble() / total, "tabla ${i + 1} de ${tables.size}: ${t.f.name} (${sizeLabel(t.f.size)}, nivel ${t.level})")
-            try {
-                val file = t.f.source.readAll()
-                val t0 = Perf.now()
-                val inner0 = Perf.time(Perf.ZIP) + Perf.time(Perf.ITEMS)
-                val c = TableCursor(file, blockFilter)
-                while (c.next()) {
-                    if (!wantKey(c.key) || !seen.add(c.key)) continue
-                    if (c.deleted) onEntry(c.key, null, 0, 0) else onEntry(c.key, c.value, c.valueOff, c.valueLen)
+        val ahead = Ahead(tables, useless)
+        try {
+            var i = 0
+            while (true) {
+                if (shouldStop()) throw ScanStopped()
+                val (t, fut) = ahead.take() ?: break
+                i++
+                if (fut == null) {
+                    done += t.f.size
+                    continue
                 }
-                val inner = Perf.time(Perf.ZIP) + Perf.time(Perf.ITEMS) - inner0
-                Perf.add(Perf.TABLES, maxOf(0L, Perf.now() - t0 - inner), file.size.toLong())
-            } catch (e: ScanStopped) {
-                throw e
-            } catch (e: Exception) {
-                failed++
-                onWarning("No se pudo leer ${t.f.name}: ${e.message}")
+                onProgress(done.toDouble() / total, "tabla $i de ${tables.size}: ${t.f.name} (${sizeLabel(t.f.size)}, nivel ${t.level})")
+                try {
+                    val c = await(fut)
+                    val t0 = Perf.now()
+                    val inner0 = Perf.time(Perf.ITEMS)
+                    while (c.next()) {
+                        if (!wantKey(c.key) || !seen.add(c.key)) continue
+                        if (c.deleted) onEntry(c.key, null, 0, 0) else onEntry(c.key, c.value, c.valueOff, c.valueLen)
+                    }
+                    Perf.add(Perf.TABLES, maxOf(0L, Perf.now() - t0 - (Perf.time(Perf.ITEMS) - inner0)), t.f.size)
+                } catch (e: ScanStopped) {
+                    throw e
+                } catch (e: Exception) {
+                    failed++
+                    onWarning("No se pudo leer ${t.f.name}: ${e.message}")
+                }
+                done += t.f.size
             }
-            done += t.f.size
+        } finally {
+            ahead.cancel()
+            stopPool()
         }
         if (tables.isNotEmpty() && failed == tables.size) throw EngineException("No se pudo leer ninguna tabla de la base de datos.")
     }
 
-    private class Cursor(val list: List<Table>) {
-        var next = 0
+    private inner class Cursor(list: List<Table>, useless: (Table) -> Boolean) {
+        val ahead = Ahead(list, useless)
         var it: TableCursor? = null
         var key: ByteArray? = null
     }
@@ -627,12 +728,13 @@ class LevelDbScanner(
      * Las tablas mezcladas en orden de clave: un cursor por tabla de nivel 0 y
      * uno por cada nivel superior (sus tablas no se solapan). De cada clave
      * vale la versión con la secuencia más alta, salvo si ya llegó de los .log.
+     * Las próximas tablas de cada nivel se leen y descomprimen a la vez en otros hilos.
      */
     private fun mergeTables(tables: List<Table>, logKeys: KeyTable, useless: (Table) -> Boolean) {
         val groups = LinkedHashMap<String, ArrayList<Table>>()
         for (t in tables) groups.getOrPut(if (t.level == 0) "L0-${t.num}" else "L${t.level}") { ArrayList() }.add(t)
         val cursors = groups.values.map { list ->
-            Cursor(list.sortedWith { a, b -> compareBytes(a.smallest!!, b.smallest!!).let { if (it != 0) it else a.num.compareTo(b.num) } })
+            Cursor(list.sortedWith { a, b -> compareBytes(a.smallest!!, b.smallest!!).let { if (it != 0) it else a.num.compareTo(b.num) } }, useless)
         }
         var opened = 0
         var failed = 0
@@ -640,7 +742,6 @@ class LevelDbScanner(
 
         fun step(c: Cursor) {
             val t0 = Perf.now()
-            val inner0 = Perf.time(Perf.ZIP)
             val it = c.it!!
             try {
                 while (true) {
@@ -653,31 +754,28 @@ class LevelDbScanner(
                     c.key = it.key
                     break
                 }
-            } catch (e: ScanStopped) {
-                throw e
             } catch (e: Exception) {
                 failed++
                 onWarning("No se pudo leer una tabla de la base de datos: ${e.message}")
                 c.it = null
                 c.key = null
             }
-            stepNs += Perf.now() - t0 - (Perf.time(Perf.ZIP) - inner0)
+            stepNs += Perf.now() - t0
         }
 
         fun fill(c: Cursor) {
-            while (c.key == null && c.next < c.list.size) {
+            while (c.key == null) {
                 if (shouldStop()) throw ScanStopped()
-                val t = c.list[c.next++]
+                val (t, fut) = c.ahead.take() ?: break
                 opened++
-                if (useless(t)) {
+                if (fut == null) {
                     done += t.f.size
                     continue
                 }
                 onProgress(done.toDouble() / total, "tabla $opened de ${tables.size}: ${t.f.name} (${sizeLabel(t.f.size)}, nivel ${t.level})")
                 try {
-                    val file = t.f.source.readAll()
-                    Perf.add(Perf.TABLES, 0, file.size.toLong())
-                    c.it = TableCursor(file, blockFilter)
+                    c.it = await(fut)
+                    Perf.add(Perf.TABLES, 0, t.f.size)
                     step(c)
                 } catch (e: ScanStopped) {
                     throw e
@@ -690,31 +788,37 @@ class LevelDbScanner(
             }
         }
 
-        for (c in cursors) fill(c)
-        var live = cursors.filter { it.key != null }
-        while (live.isNotEmpty()) {
-            // clave más pequeña; entre iguales, la secuencia más alta
-            var best = live[0]
-            for (i in 1 until live.size) {
-                val c = live[i]
-                val d = compareBytes(c.key!!, best.key!!)
-                if (d < 0 || (d == 0 && c.it!!.seq > best.it!!.seq)) best = c
+        try {
+            for (c in cursors) c.ahead.topUp(false)
+            for (c in cursors) fill(c)
+            var live = cursors.filter { it.key != null }
+            while (live.isNotEmpty()) {
+                // clave más pequeña; entre iguales, la secuencia más alta
+                var best = live[0]
+                for (i in 1 until live.size) {
+                    val c = live[i]
+                    val d = compareBytes(c.key!!, best.key!!)
+                    if (d < 0 || (d == 0 && c.it!!.seq > best.it!!.seq)) best = c
+                }
+                val key = best.key!!
+                if (logKeys.get(key) == null) {
+                    val it = best.it!!
+                    if (it.deleted) onEntry(key, null, 0, 0) else onEntry(key, it.value, it.valueOff, it.valueLen)
+                }
+                // las demás versiones de esta clave son antiguas
+                var refill = false
+                for (c in live) {
+                    while (c.key != null && compareBytes(c.key!!, key) == 0) step(c)
+                    if (c.key == null) refill = true
+                }
+                if (refill) {
+                    for (c in live) if (c.key == null) fill(c)
+                    live = live.filter { it.key != null }
+                }
             }
-            val key = best.key!!
-            if (logKeys.get(key) == null) {
-                val it = best.it!!
-                if (it.deleted) onEntry(key, null, 0, 0) else onEntry(key, it.value, it.valueOff, it.valueLen)
-            }
-            // las demás versiones de esta clave son antiguas
-            var refill = false
-            for (c in live) {
-                while (c.key != null && compareBytes(c.key!!, key) == 0) step(c)
-                if (c.key == null) refill = true
-            }
-            if (refill) {
-                for (c in live) if (c.key == null) fill(c)
-                live = live.filter { it.key != null }
-            }
+        } finally {
+            for (c in cursors) c.ahead.cancel()
+            stopPool()
         }
         Perf.add(Perf.TABLES, stepNs, 0)
         if (tables.isNotEmpty() && failed >= tables.size) throw EngineException("No se pudo leer ninguna tabla de la base de datos.")
