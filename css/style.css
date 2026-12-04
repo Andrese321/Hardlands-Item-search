@@ -561,7 +561,7 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
 .cd-box > summary .cd-name::before { content: '▸ '; color: var(--muted); }
 .cd-box[open] > summary .cd-name::before { content: '▾ '; }
 .cd-box > summary .cd-inside { color: var(--muted); font-size: 0.85rem; }
-.cd-hit > .cd-row, .cd-row.cd-hit { background: var(--surface-2); border-radius: 6px; }
+.cd-hit > .cd-row, .cd-row.cd-hit { background: rgb(76 175 80 / 0.22); border-radius: 6px; }
 
 /* Dentro de la app de Android solo está el buscador de objetos. */
 body.native .appnav { display: none; }
@@ -601,8 +601,13 @@ body.native .appnav { display: none; }
 .inv-slot .ic { width: 78%; height: 78%; }
 .inv-slot .ic-txt { width: 100%; height: 100%; }
 .inv-slot:hover:not(.empty) { background: #a7a7a7; }
+.inv-slot { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; }
 .inv-slot.sel { background: #b9b9b9; outline: 2px solid #fff; outline-offset: -4px; }
-.inv-slot.hit { box-shadow: inset 0 0 0 2px #ffd23f; }
+.inv-slot.opened { outline-color: #ffd23f; }
+/* lo buscado: casilla verde; lo que lo lleva dentro (shulker, bolsa): borde verde */
+.inv-slot.hit, .inv-slot.hit:hover:not(.empty) { background: #4f9e3b; border-color: #2a5c1f #8fd16f #8fd16f #2a5c1f; }
+.inv-slot.hit-in { box-shadow: inset 0 0 0 3px #5fd141; }
+.inv-slot.hit.sel { background: #63b84d; }
 .inv-slot.has-inside::before { content: ''; position: absolute; top: 2px; left: 2px; width: 5px; height: 5px; border-radius: 50%; background: #ffd23f; box-shadow: 0 0 0 1px #3f3f3f; }
 .inv-named { position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; background: #55ffff; box-shadow: 0 0 0 1px #3f3f3f; }
 .inv-n { position: absolute; right: 2px; bottom: 0; font: 700 13px/1 ui-monospace, Consolas, monospace; color: #fff; text-shadow: 1.5px 1.5px 0 #3f3f3f; pointer-events: none; }
@@ -618,4 +623,10 @@ body.native .appnav { display: none; }
 .inv-big .ic-txt { width: 44px; height: 44px; }
 .inv-info-name { font-weight: 700; overflow-wrap: anywhere; }
 .inv-inside { margin: 8px 0 4px; }
+.inv-open-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.cd-group { margin: 8px 0; border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; }
+.cd-group > summary { padding: 10px 0; font-weight: 700; cursor: pointer; }
+.cd-group[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 .inv-info .inv-wrap { margin-bottom: 0; }
+.xuid-box { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 0 12px; }
+.xuid-box .btn { margin: 0; }

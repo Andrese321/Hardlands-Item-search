@@ -9,6 +9,9 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
 - Mira dentro de **todos los contenedores**: cofres, barriles, cajas de shulker, tolvas, hornos, dispensadores, soltadores, soportes de pociones, marcos, atriles, vasijas, librerías…
 - Mira dentro de los **objetos que contienen objetos**: una caja de shulker dentro de un cofre, por ejemplo.
 - **Jugadores:** inventario, armadura, mano secundaria y cofre de Ender, también de jugadores desconectados.
+  Para ver su gamertag se puede cargar un archivo de texto con líneas `XUID: gamertag` (p. ej. el
+  `xuids.txt` de un bot del servidor): el mundo guarda en las claves `player_<id>` qué cuenta es cada
+  `player_server_…`, y con eso se pone el nombre solo (se guarda en el dispositivo para todos los mundos).
 - **Entidades:** objetos tirados en el suelo, vagonetas con cofre, burros/llamas con cofre, soportes de armadura, mobs con objetos…
 - Tiene botones para copiar las coordenadas o el comando `/tp`, incluido el del Nether y el End.
 - Filtros por tipo (contenedores / jugadores / entidades), por dimensión y por jugador.
@@ -20,7 +23,10 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   con el dibujo de cada objeto, su número, el brillo de los encantados y la casilla exacta en la que
   está (la barra rápida del jugador abajo, la armadura en su sitio…). Al tocar una casilla salen el
   nombre, el identificador, el nombre personalizado y los encantamientos; las shulkers y bolsas se
-  abren debajo con su propia cuadrícula. Los dibujos salen del **paquete de recursos oficial** de
+  abren con doble toque (o con *Abrir*) y se ven debajo con su propia cuadrícula, estén donde estén
+  (cofre, barril, tolva, dispensador…). Lo buscado sale en **casillas verdes** (y con borde verde la
+  shulker o bolsa que lo lleva dentro, que se abre sola). En un jugador hay dos desplegables:
+  *Inventario* (con armadura y manos) y *Cofre de Ender*. Los dibujos salen del **paquete de recursos oficial** de
   Minecraft Bedrock (las texturas son de Mojang, así que no vienen incluidas): se descarga una vez
   de [github.com/Mojang/bedrock-samples](https://github.com/Mojang/bedrock-samples/releases/latest)
   (*Source code (zip)*) y se carga en *Dibujos de los objetos*; se guarda solo en el dispositivo,

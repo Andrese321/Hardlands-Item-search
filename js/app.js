@@ -3,7 +3,7 @@ import {
   prepare, search, groupByPlace, itemLabel, entityLabel, enchantLabel,
   DIMENSIONS, CONTAINERS, PLAYER_SECTIONS, EXACT,
 } from './search.js';
-import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
+import { saveIndex, loadIndex, getAliases, setAlias, getGamertags, addGamertags } from './storage.js';
 import { contentsOf, locAt, locCount } from './itemindex.js';
 import { decodeNativeIndex } from './nativeindex.js';
 import { mcText } from './mctext.js';
@@ -395,8 +395,19 @@ async function refreshCached() {
 
 // ---------------------------------------------------------------- búsqueda
 
+let gamertags = getGamertags();
+
+/** XUID y gamertag de un jugador del mundo, si están en el xuids.txt cargado. */
+function gamertagOf(id) {
+  const p = state.index?.players.find((x) => x.id === id);
+  for (const x of p?.xuids ?? []) if (gamertags[x]) return { xuid: x, name: gamertags[x] };
+  return null;
+}
+
 function playerName(id) {
   if (state.aliases[id]) return state.aliases[id];
+  const g = gamertagOf(id);
+  if (g) return g.name;
   if (id === '~local_player') return 'Anfitrión (jugador local)';
   const short = id.replace(/^player_server_/, '').slice(0, 8);
   return `Jugador ${short}`;
@@ -517,13 +528,27 @@ function openContents(title, subtitle, sections, hitId = null) {
   $('cd-sub').replaceChildren(...[].concat(subtitle ?? []));
   const body = [contentsTools()];
   let any = false;
-  for (const { heading, loc } of sections) {
-    const roots = contentsOf(state.index, loc);
+  let group = null; // desplegable de las secciones con el mismo «group»
+  let groups = 0;
+  const hasHit = (nodes) => nodes.some((n) => n.item.id === hitId || hasHit(n.children));
+  for (const s of sections) {
+    const roots = contentsOf(state.index, s.loc);
     if (!roots.length) continue;
     any = true;
-    if (heading) body.push(h('div', { class: 'cd-section' }, heading));
-    body.push(invView === 'grid'
-      ? inventoryGrid(roots, { where: locAt(state.index, loc), hitId, autoOpen: true })
+    let put = (el) => body.push(el);
+    if (s.group) {
+      if (group?.name !== s.group) {
+        group = { name: s.group, el: h('details', { class: 'cd-group' }, h('summary', {}, s.group)) };
+        if (groups++ === 0 && !hitId) group.el.open = true; // sin búsqueda: el primero abierto
+        body.push(group.el);
+      }
+      if (hitId && hasHit(roots)) group.el.open = true; // abierto el que tiene lo buscado
+      const el = group.el;
+      put = (x) => el.append(x);
+    }
+    if (s.heading) put(h('div', { class: 'cd-section' }, s.heading));
+    put(invView === 'grid'
+      ? inventoryGrid(roots, { where: locAt(state.index, s.loc), hitId, autoOpen: true })
       : contentsList(roots, hitId));
   }
   if (!any) body.push(h('div', { class: 'empty' }, 'Aquí no hay objetos.'));
@@ -609,7 +634,10 @@ function openPlayer(id, hitId = null) {
   const sections = [];
   for (let i = 0; i < locCount(state.index); i++) {
     const loc = locAt(state.index, i);
-    if (loc.kind === 'player' && loc.player === id) sections.push({ loc: i, section: loc.section, heading: PLAYER_SECTIONS[loc.section] ?? loc.section });
+    if (loc.kind !== 'player' || loc.player !== id) continue;
+    // dos desplegables: inventario (con armadura y manos) y cofre de Ender
+    const ender = loc.section === 'EnderChestInventory';
+    sections.push({ loc: i, section: loc.section, group: ender ? 'Cofre de Ender' : 'Inventario', heading: ender ? null : PLAYER_SECTIONS[loc.section] ?? loc.section });
   }
   const rank = (s) => (order.includes(s) ? order.indexOf(s) : order.length);
   sections.sort((a, b) => rank(a.section) - rank(b.section));
@@ -771,6 +799,23 @@ for (const t of document.querySelectorAll('.tab')) {
 
 // ---------------------------------------------------------------- jugadores
 
+$('input-xuids').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const { found, all } = addGamertags(await f.text());
+  gamertags = all;
+  const n = Object.keys(found).length;
+  const known = state.index ? state.index.players.filter((p) => gamertagOf(p.id)).length : 0;
+  const linked = state.index ? state.index.players.filter((p) => p.xuids?.length).length : 0;
+  $('xuid-status').textContent = !n
+    ? 'El archivo no tiene líneas «XUID: gamertag».'
+    : `${fmt.format(n)} nombres leídos · ${fmt.format(known)} jugadores de este mundo reconocidos` +
+      (known ? '' : linked ? ' (ningún XUID coincide)' : ' (este mundo no relaciona a sus jugadores con su XUID)');
+  renderPlayers();
+  runSearch();
+});
+
 function renderPlayers() {
   const list = $('players');
   const players = state.index.players;
@@ -783,7 +828,8 @@ function renderPlayers() {
       h('div', { class: 'card player' },
         h('div', {},
           h('h3', {}, playerName(p.id)),
-          h('div', { class: 'id' }, p.id)),
+          h('div', { class: 'id' }, p.id),
+          gamertagOf(p.id) ? h('div', { class: 'id' }, `XUID ${gamertagOf(p.id).xuid} · ${gamertagOf(p.id).name}`) : null),
         h('div', { class: 'place-count' }, '×' + fmt.format(p.total)),
         h('div', { class: 'place-detail' },
           'Última posición: ', coords(p) ?? '—', ` · ${dimName(p.dim)}`),

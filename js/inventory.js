@@ -137,9 +137,10 @@ export function inventoryGrid(nodes, { where = null, inside = null, hitId = null
   const info = h('div', { class: 'inv-info', hidden: true });
   const grid = h('div', { class: 'inv', style: `--inv-cols:${cols}`, role: 'grid' });
   let selected = null;
-  const select = (btn, node) => {
-    if (selected) selected.classList.remove('sel');
-    if (selected === btn) {
+  // un toque: nombre y detalles; doble toque (o «Abrir»): lo que lleva dentro una shulker o bolsa
+  const select = (btn, node, open = false) => {
+    if (selected) selected.classList.remove('sel', 'opened');
+    if (selected === btn && !open) {
       selected = null;
       info.hidden = true;
       info.replaceChildren();
@@ -147,8 +148,18 @@ export function inventoryGrid(nodes, { where = null, inside = null, hitId = null
     }
     selected = btn;
     btn.classList.add('sel');
-    info.replaceChildren(...details(node, hitId));
+    const canOpen = node.children.length > 0;
+    if (open && canOpen) btn.classList.add('opened');
+    info.replaceChildren(...details(node, hitId, open && canOpen, () => select(btn, node, true)));
     info.hidden = false;
+  };
+  let lastTap = { btn: null, t: 0 };
+  const tap = (btn, node) => {
+    const t = Date.now();
+    const double = lastTap.btn === btn && t - lastTap.t < 450;
+    lastTap = double ? { btn: null, t: 0 } : { btn, t };
+    if (double) select(btn, node, true);
+    else select(btn, node);
   };
   let first = null;
   let firstInside = null; // lo buscado está dentro (shulker, bolsa…): mejor abrir esa
@@ -160,28 +171,29 @@ export function inventoryGrid(nodes, { where = null, inside = null, hitId = null
       return;
     }
     const it = node.item;
-    const hit = hitId && hasHit(node, hitId);
+    const hit = hitId && it.id === hitId; // lo buscado: casilla verde
+    const hitIn = hitId && node.children.some((c) => hasHit(c, hitId)); // lo lleva dentro: borde verde
     const btn = h('button', {
       type: 'button',
-      class: 'inv-slot' + (hit ? ' hit' : '') + (glints(it) ? ' glint' : '') + (node.children.length ? ' has-inside' : ''),
+      class: 'inv-slot' + (hit ? ' hit' : '') + (hitIn ? ' hit-in' : '') + (glints(it) ? ' glint' : '') + (node.children.length ? ' has-inside' : ''),
       title: ctx.label(it.id) + (it.count > 1 ? ` ×${it.count}` : ''),
     },
     itemIcon(it.id),
     it.count !== 1 ? h('span', { class: 'inv-n' }, String(it.count)) : null,
     it.name ? h('span', { class: 'inv-named', 'aria-hidden': 'true' }) : null);
-    btn.addEventListener('click', () => select(btn, node));
+    btn.addEventListener('click', () => tap(btn, node));
     grid.append(btn);
-    if (hit && !first) first = [btn, node];
-    if (hit && it.id !== hitId && !firstInside) firstInside = [btn, node];
+    if ((hit || hitIn) && !first) first = [btn, node];
+    if (hitIn && !hit && !firstInside) firstInside = [btn, node];
   });
   // abre sola la casilla con lo buscado (o lo único que haya)
-  if (firstInside) select(...firstInside);
+  if (firstInside) select(...firstInside, true);
   else if (first && autoOpen) select(...first);
   else if (autoOpen && nodes.length === 1) select(grid.querySelector('button.inv-slot'), nodes[0]);
   return h('div', { class: 'inv-wrap' }, grid, info);
 }
 
-function details(node, hitId) {
+function details(node, hitId, open, onOpen) {
   const it = node.item;
   const out = [
     h('div', { class: 'inv-info-head' },
@@ -194,9 +206,15 @@ function details(node, hitId) {
   ];
   if (node.children.length) {
     const n = node.children.length;
-    out.push(h('div', { class: 'small muted inv-inside' },
-      `Dentro: ${n === 1 ? '1 montón' : `${ctx.fmt.format(n)} montones`}, ${ctx.fmt.format(insideTotal(node))} objetos`));
-    out.push(inventoryGrid(node.children, { inside: it.id, hitId, autoOpen: false }));
+    const inside = `Dentro: ${n === 1 ? '1 montón' : `${ctx.fmt.format(n)} montones`}, ${ctx.fmt.format(insideTotal(node))} objetos`;
+    if (open) {
+      out.push(h('div', { class: 'small muted inv-inside' }, inside));
+      out.push(inventoryGrid(node.children, { inside: it.id, hitId, autoOpen: false }));
+    } else {
+      out.push(h('div', { class: 'inv-open-row' },
+        h('button', { type: 'button', class: 'btn small', onclick: onOpen }, 'Abrir'),
+        h('span', { class: 'small muted' }, ` ${inside} · o toca dos veces la casilla`)));
+    }
   }
   return out;
 }

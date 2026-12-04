@@ -293,6 +293,22 @@ function itemInfo(o) {
 }
 
 /**
+ * Identificadores de una cuenta (clave player_<id>): el de la clave y los textos
+ * del NBT (MsaId, SelfSignedId…), y en decimal los que están en hexadecimal,
+ * para reconocer el XUID se guarde como se guarde.
+ */
+export function idsOfPlayer(key, nbt) {
+  const ids = [];
+  const push = (v) => {
+    if (v && !ids.includes(v)) ids.push(v);
+  };
+  push(key.slice('player_'.length));
+  for (const [k, v] of Object.entries(nbt)) if (typeof v === 'string' && k !== 'ServerId') push(v);
+  for (const v of [...ids]) if (/^[0-9a-f]{16}$/i.test(v)) push(BigInt('0x' + v).toString());
+  return ids;
+}
+
+/**
  * Recorre un NBT y llama a emit(item, via, section) por cada objeto.
  * `via` = lista de ids de los objetos que lo contienen (p. ej. una caja de
  * shulker dentro de un cofre). `section` = clave de primer nivel
@@ -370,6 +386,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   const warnings = [];
   const places = placeBuilder();
   const playerLoc = new Map();
+  const playerIds = new Map(); // player_server_… → identificadores de la cuenta (para el XUID)
   const items = itemBuilder();
   const players = [];
   const stats = { containers: 0, entities: 0, players: 0, lootChests: 0, stacks: 0, total: 0, errors: 0 };
@@ -469,6 +486,10 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
       pending[pendingN++] = (kb[11] | (kb[12] << 8) | (kb[13] << 16) | (kb[14] << 24)) >>> 0;
       pending[pendingN++] = (kb[15] | (kb[16] << 8) | (kb[17] << 16) | (kb[18] << 24)) >>> 0;
       pending[pendingN++] = loc;
+    } else if (k.startsWith('player_') && !k.startsWith('player_server_')) {
+      // player_<id> = {MsaId, SelfSignedId, ServerId…}: une al jugador del servidor con sus identificadores
+      const nbt = readNbt(value);
+      if (nbt && typeof nbt.ServerId === 'string' && !playerIds.has(nbt.ServerId)) playerIds.set(nbt.ServerId, idsOfPlayer(k, nbt));
     } else if (k === '~local_player' || k.startsWith('player_server_')) {
       const nbt = readNbt(value);
       if (!nbt) return;
@@ -550,6 +571,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
   }
   if (stats.errors > 5) warnings.push(`${stats.errors} entradas dañadas en total se han ignorado.`);
 
+  for (const p of players) if (playerIds.has(p.id)) p.xuids = playerIds.get(p.id);
   players.sort((a, b) => (a.local === b.local ? b.total - a.total : a.local ? -1 : 1));
   onProgress(1);
 

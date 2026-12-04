@@ -158,7 +158,11 @@
       </div>
 
       <div id="tab-players" hidden>
-        <p class="muted small">Bedrock no guarda el nombre (gamertag) de los jugadores en el mundo, solo un identificador. Toca <em>Poner nombre</em> para recordar quién es cada uno (por su última posición, por ejemplo).</p>
+        <p class="muted small">Bedrock no guarda el nombre (gamertag) de los jugadores en el mundo, solo un identificador. Toca <em>Poner nombre</em> para recordar quién es cada uno (por su última posición, por ejemplo), o carga un archivo de texto con líneas <code>XUID: gamertag</code> (como el <code>xuids.txt</code> de un bot del servidor) y se ponen solos los que el mundo relaciona con su XUID.</p>
+        <div class="xuid-box">
+          <label class="btn small file-btn"><input id="input-xuids" type="file" accept=".txt,text/plain">Cargar nombres (xuids.txt)</label>
+          <span id="xuid-status" class="small muted"></span>
+        </div>
         <div id="players" class="stack"></div>
       </div>
     </section>

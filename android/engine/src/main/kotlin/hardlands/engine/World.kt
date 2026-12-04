@@ -313,6 +313,7 @@ fun scanWorld(
     val warnings = ArrayList<String>()
     val places = PlaceBuilder()
     val playerLoc = HashMap<String, Int>()
+    val playerIds = HashMap<String, List<String>>() // player_server_… → identificadores de la cuenta (XUID)
     val items = ItemBuilder()
     val players = ArrayList<Player>()
     val stats = Stats()
@@ -411,6 +412,13 @@ fun scanWorld(
             pending[pendingN++] = loc
         } else {
             val k = latin1(kb)
+            if (k.startsWith("player_") && !k.startsWith("player_server_")) {
+                // player_<id> = {MsaId, SelfSignedId, ServerId…}: une al jugador del servidor con sus identificadores
+                val nbt = readNbt(value, off, vlen) as? Map<*, *> ?: return
+                val server = nbt["ServerId"] as? String ?: return
+                if (server !in playerIds) playerIds[server] = idsOfPlayer(k, nbt)
+                return
+            }
             if (k != "~local_player" && !k.startsWith("player_server_")) return
             val nbt = readNbt(value, off, vlen) ?: return
             val pos = floorPos(get(nbt, "Pos"))
@@ -484,6 +492,7 @@ fun scanWorld(
     }
     if (stats.errors > 5) warnings.add("${stats.errors} entradas dañadas en total se han ignorado.")
 
+    for (p in players) playerIds[p.id]?.let { p.xuids = it }
     val sorted = players.sortedWith { a, b ->
         if (a.local == b.local) b.total.compareTo(a.total) else if (a.local) -1 else 1
     }
@@ -492,3 +501,19 @@ fun scanWorld(
 }
 
 private val P_PLAY = ascii("play")
+
+/**
+ * Identificadores de una cuenta (clave player_<id>): el de la clave y los textos
+ * del NBT (MsaId, SelfSignedId…), y en decimal los que están en hexadecimal.
+ */
+internal fun idsOfPlayer(key: String, nbt: Map<*, *>): List<String> {
+    val ids = ArrayList<String>()
+    fun push(v: String) {
+        if (v.isNotEmpty() && v !in ids) ids.add(v)
+    }
+    push(key.removePrefix("player_"))
+    for ((k, v) in nbt) if (v is String && k != "ServerId") push(v)
+    val hex = Regex("^[0-9a-fA-F]{16}$")
+    for (v in ids.toList()) if (hex.matches(v)) push(java.math.BigInteger(v, 16).toString())
+    return ids
+}

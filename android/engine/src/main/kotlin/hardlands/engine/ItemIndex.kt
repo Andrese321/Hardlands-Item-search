@@ -140,6 +140,8 @@ class Area(val x: Int, val z: Int, val r: Int, val dim: Int, val fromX: Int? = n
 class Player(val id: String, val local: Boolean, val dim: Int, val x: Double?, val y: Double?, val z: Double?) {
     var stacks = 0
     var total = 0L
+    /** Identificadores de la cuenta (de la clave player_<id>), para reconocer el XUID. */
+    var xuids: List<String>? = null
 }
 
 class Stats {
@@ -213,6 +215,7 @@ class WorldIndex(
                     if (p.z != null) j.key("z").numD(p.z)
                     j.key("stacks").num(p.stacks)
                     j.key("total").num(p.total)
+                    p.xuids?.let { ids -> j.key("xuids").arr(ids) { j.str(it) } }
                 }
             }
             j.key("stats").obj {

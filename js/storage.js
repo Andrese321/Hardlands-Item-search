@@ -64,3 +64,31 @@ export function setAlias(world, playerId, name) {
   }
   return w;
 }
+
+// Gamertags por XUID (del archivo xuids.txt «XUID: gamertag», p. ej. el que da un bot
+// del servidor). Sirven para todos los mundos; quedan solo en este dispositivo.
+const XUID_KEY = 'hardlands-gamertags';
+
+export function getGamertags() {
+  try {
+    return JSON.parse(localStorage.getItem(XUID_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+/** Lee un texto con líneas «XUID: gamertag» y lo añade a lo guardado; devuelve los leídos. */
+export function addGamertags(text) {
+  const found = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = /^\s*([0-9A-Fa-f][0-9A-Fa-f-]{5,39})\s*[:=;,\t]\s*(.+?)\s*$/.exec(line);
+    if (m) found[m[1]] = m[2];
+  }
+  const all = { ...getGamertags(), ...found };
+  try {
+    localStorage.setItem(XUID_KEY, JSON.stringify(all));
+  } catch {
+    /* sin almacenamiento: dura hasta cerrar */
+  }
+  return { found, all };
+}
