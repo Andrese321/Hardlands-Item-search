@@ -7,6 +7,16 @@ import java.io.File
  *   mundo.zip|carpeta salida.bin [--entidades] [--zona x,z,r,dim] [--mundo prefijo]
  */
 fun main(args: Array<String>) {
+    if (args.getOrNull(0) == "--paquete") {
+        // --paquete recursos.zip data/item_icons.json salida.bin
+        val wanted = TexturePack.pathsFromIconMap(File(args[2]).readText())
+        val zip = File(args[1])
+        val files = if (zip.isDirectory) folderFiles(zip) else ZipArchive.open(zip).files()
+        val t0 = System.nanoTime()
+        val r = File(args[3]).outputStream().buffered().use { TexturePack.extract(files, wanted, zip.name, it, { System.err.println(it) }) }
+        System.err.println("${r.found}/${r.wanted} imágenes, raíz «${r.root}», ${(System.nanoTime() - t0) / 1_000_000} ms")
+        return
+    }
     if (args.size < 2) {
         System.err.println("uso: mundo.zip|carpeta salida.bin [--entidades] [--zona x,z,r,dim] [--mundo prefijo]")
         System.exit(2)

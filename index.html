@@ -68,6 +68,21 @@
         </div>
       </div>
 
+      <details id="tex-card" class="card help tex-card">
+        <summary>Dibujos de los objetos (texturas): <span id="tex-state" class="tex-state">sin cargar</span></summary>
+        <p class="muted small">Para ver lo que hay en cofres, shulkers y jugadores como en el juego, con el dibujo de cada objeto, carga una vez el <strong>paquete de recursos oficial de Minecraft Bedrock</strong>. Las texturas son de Mojang y por eso no vienen incluidas: se guardan solo en este dispositivo y no hace falta volver a cargarlas.</p>
+        <ol class="small">
+          <li>Descarga el paquete oficial: en <a href="https://github.com/Mojang/bedrock-samples/releases/latest" target="_blank" rel="noopener">github.com/Mojang/bedrock-samples → Releases</a>, el archivo <em>Source code (zip)</em> (es grande: mejor con wifi).</li>
+          <li>Toca <em>Cargar texturas</em> y elige ese .zip tal cual, sin descomprimirlo (también vale un .mcpack o un .zip con la carpeta <code>resource_pack</code>).</li>
+          <li>Cuando termine puedes borrar el .zip descargado.</li>
+        </ol>
+        <div class="row-buttons">
+          <label class="btn file-btn"><input id="input-pack" type="file" accept=".zip,.mcpack,application/zip,application/octet-stream">Cargar texturas</label>
+          <button id="btn-pack-clear" class="btn small" type="button" hidden>Quitar texturas</button>
+        </div>
+        <p id="tex-status" class="small muted" hidden></p>
+      </details>
+
       <details class="card help">
         <summary>¿Cómo consigo el archivo del mundo?</summary>
         <ul>

@@ -7,6 +7,8 @@ import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
 import { contentsOf, locAt, locCount } from './itemindex.js';
 import { decodeNativeIndex } from './nativeindex.js';
 import { mcText } from './mctext.js';
+import { loadAtlas, importPackFile, importPackBin, clearAtlas, atlasInfo } from './icons.js';
+import { setupInventory, inventoryGrid, itemIcon } from './inventory.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, markSpeed, checkPreviousCrash, explainError } from './sizewarn.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +43,8 @@ const state = {
   player: null,
   worker: null,
 };
+
+setupInventory(h, { label: (id) => itemLabel(id, state.names), enchant: enchantLabel, fmt });
 
 // ---------------------------------------------------------------- pantallas
 
@@ -305,7 +309,7 @@ function setupNative() {
       native.open(kind, JSON.stringify({ area, entities: $('opt-entities').checked }));
     });
   }
-  window.hlNativeEvent = (data) => onScanMessage(data);
+  window.hlNativeEvent = (data) => (String(data.type).startsWith('pack-') ? onPackEvent(data) : onScanMessage(data));
   const hint = document.querySelector('.size-hint');
   hint.replaceChildren('📱 App de Android: lee el mundo con el motor nativo, mucho más rápido que el navegador. ' +
     'Las otras herramientas (chunks, archivos, semilla) están en ',
@@ -455,6 +459,7 @@ function contentsList(nodes, hitId) {
   return h('ul', { class: 'cd-list' }, sorted.map((node) => {
     const it = node.item;
     const row = (extra) => h('div', { class: 'cd-row' + (it.id === hitId ? ' cd-hit' : '') },
+      atlasInfo() ? itemIcon(it.id, 'ic cd-ic') : null,
       h('span', { class: 'cd-n' }, '×' + fmt.format(it.count)),
       h('span', { class: 'cd-name' }, itemLabel(it.id, state.names), extra, h('div', {}, itemTags([it]))));
     if (!node.children.length) return h('li', {}, row(null));
@@ -469,18 +474,57 @@ function contentsList(nodes, hitId) {
   }));
 }
 
+const VIEW_KEY = 'hardlands-inv-view';
+let invView = 'grid';
+try {
+  invView = localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid';
+} catch {
+  /* sin almacenamiento */
+}
+let lastContents = null;
+
+/** Botones Cuadrícula / Lista y aviso de texturas. */
+function contentsTools() {
+  const btn = (view, text) => h('button', {
+    type: 'button',
+    class: 'seg' + (invView === view ? ' active' : ''),
+    'aria-pressed': String(invView === view),
+    onclick: () => {
+      invView = view;
+      try {
+        localStorage.setItem(VIEW_KEY, view);
+      } catch {
+        /* sin almacenamiento */
+      }
+      rerenderContents();
+    },
+  }, text);
+  const tools = h('div', { class: 'cd-tools' }, h('div', { class: 'segs' }, btn('grid', 'Como en el juego'), btn('list', 'Lista')));
+  if (!atlasInfo() && invView === 'grid') {
+    tools.append(h('div', { class: 'small muted cd-tex' }, 'Sin dibujos de los objetos. ',
+      h('button', { type: 'button', class: 'linkish', onclick: startPackImport }, 'Cargar texturas'),
+      ' (el paquete oficial de Minecraft, ',
+      h('button', { type: 'button', class: 'linkish', onclick: () => { $('contents').close(); show('screen-load'); refreshCached(); $('tex-card').open = true; $('tex-card').scrollIntoView(); } }, 'cómo'), ')',
+      h('span', { class: 'cd-tex-status' })));
+  }
+  return tools;
+}
+
 /** Muestra lo que hay en uno o varios sitios: [{ heading?, loc }]. */
 function openContents(title, subtitle, sections, hitId = null) {
+  lastContents = [title, subtitle, sections, hitId];
   $('cd-title').replaceChildren(...[].concat(title));
   $('cd-sub').replaceChildren(...[].concat(subtitle ?? []));
-  const body = [];
+  const body = [contentsTools()];
   let any = false;
   for (const { heading, loc } of sections) {
     const roots = contentsOf(state.index, loc);
     if (!roots.length) continue;
     any = true;
     if (heading) body.push(h('div', { class: 'cd-section' }, heading));
-    body.push(contentsList(roots, hitId));
+    body.push(invView === 'grid'
+      ? inventoryGrid(roots, { where: locAt(state.index, loc), hitId, autoOpen: true })
+      : contentsList(roots, hitId));
   }
   if (!any) body.push(h('div', { class: 'empty' }, 'Aquí no hay objetos.'));
   $('cd-body').replaceChildren(...body);
@@ -490,13 +534,77 @@ function openContents(title, subtitle, sections, hitId = null) {
   d.scrollTop = 0;
 }
 
+function rerenderContents() {
+  if (lastContents && $('contents').open) openContents(...lastContents);
+}
+
+// ---------------------------------------------------------------- texturas
+
+function texStatus(text) {
+  $('tex-status').hidden = !text;
+  $('tex-status').textContent = text || '';
+  const inDialog = document.querySelector('.cd-tex-status');
+  if (inDialog) inDialog.textContent = text ? ' · ' + text : '';
+}
+
+function refreshTex() {
+  const a = atlasInfo();
+  $('tex-state').textContent = a ? `cargadas (${fmt.format(a.count)} objetos)` : 'sin cargar';
+  $('tex-state').classList.toggle('ok', !!a);
+  $('btn-pack-clear').hidden = !a;
+}
+
+async function packDone(work) {
+  try {
+    await work;
+    texStatus('');
+    refreshTex();
+    toast('Texturas cargadas');
+    rerenderContents();
+  } catch (e) {
+    texStatus('No se pudieron cargar: ' + (e?.message || e));
+  }
+}
+
+function startPackImport() {
+  if (native) {
+    texStatus('Elige el paquete de recursos…');
+    native.importPack();
+  } else {
+    $('input-pack').click();
+  }
+}
+
+function onPackEvent(data) {
+  if (data.type === 'pack-status') texStatus(data.text);
+  else if (data.type === 'pack-done') packDone(importPackBin(data.url, texStatus));
+  else if (data.type === 'pack-error') texStatus('No se pudieron cargar: ' + data.message);
+  else texStatus('');
+}
+
+$('input-pack').addEventListener('click', (e) => {
+  if (!native) return;
+  e.preventDefault();
+  startPackImport();
+});
+$('input-pack').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) packDone(importPackFile(f, texStatus));
+});
+$('btn-pack-clear').addEventListener('click', async () => {
+  await clearAtlas();
+  refreshTex();
+  toast('Texturas quitadas');
+});
+
 $('cd-close').addEventListener('click', () => $('contents').close());
 $('contents').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) e.currentTarget.close(); // toque fuera del recuadro
 });
 
 /** Inventario, armadura, cofre de Ender… de un jugador. */
-function openPlayer(id) {
+function openPlayer(id, hitId = null) {
   const order = ['Inventory', 'Armor', 'Offhand', 'Mainhand', 'EnderChestInventory', 'PlayerUIItems'];
   const sections = [];
   for (let i = 0; i < locCount(state.index); i++) {
@@ -506,7 +614,7 @@ function openPlayer(id) {
   const rank = (s) => (order.includes(s) ? order.indexOf(s) : order.length);
   sections.sort((a, b) => rank(a.section) - rank(b.section));
   const p = state.index.players.find((x) => x.id === id);
-  openContents(playerName(id), p ? ['Última posición: ', coords(p) ?? '—', ` · ${dimName(p.dim)}`] : null, sections);
+  openContents(playerName(id), p ? ['Última posición: ', coords(p) ?? '—', ` · ${dimName(p.dim)}`] : null, sections, hitId);
 }
 
 function renderPlace(place, hitId = null) {
@@ -531,7 +639,7 @@ function renderPlace(place, hitId = null) {
       h('button', {
         class: 'btn small',
         onclick: () => {
-          if (loc.kind === 'player') return openPlayer(loc.player);
+          if (loc.kind === 'player') return openPlayer(loc.player, hitId);
           openContents(placeTitle(loc), [coords(loc) ?? 'Posición desconocida', ` · ${dimName(loc.dim)}`], [{ loc: place.locId }], hitId);
         },
       }, via.length ? 'Ver contenido' : loc.kind === 'player' ? 'Ver inventario' : 'Ver qué hay aquí'),
@@ -549,7 +657,7 @@ function renderGroup(g) {
   if (g.reasons.has('ench')) reasons.push('por encantamiento');
   const details = h('details', { class: 'group' },
     h('summary', {},
-      h('div', { class: 'group-title' }, g.label),
+      h('div', { class: 'group-title' }, atlasInfo() ? itemIcon(g.id, 'ic gt-ic') : null, g.label),
       h('div', { class: 'group-total' }, '×' + fmt.format(g.total)),
       h('div', { class: 'group-meta' },
         h('span', { class: 'badge ' + (g.exact ? 'exact' : 'similar') }, g.exact ? 'Coincide' : 'Parecido'),
@@ -716,6 +824,7 @@ async function init() {
   }
   checkPreviousCrash();
   restoreArea();
+  loadAtlas().then(refreshTex);
   refreshCached();
   if (!native && 'serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});

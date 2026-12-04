@@ -24,6 +24,7 @@ import hardlands.engine.Perf
 import hardlands.engine.ScanListener
 import hardlands.engine.ScanStopped
 import hardlands.engine.SourceFile
+import hardlands.engine.TexturePack
 import hardlands.engine.ZipArchive
 import hardlands.engine.findWorlds
 import hardlands.engine.scanWorld
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
 
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> picked(uri, false) }
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> picked(uri, true) }
+    private val pickPack = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pickedPack(uri) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,6 +145,18 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun cancel() {
             cancelled = true
+        }
+
+        /** Elegir el paquete de recursos oficial (.zip/.mcpack) para sacar las texturas de los iconos. */
+        @JavascriptInterface
+        fun importPack() {
+            runOnUiThread {
+                try {
+                    pickPack.launch(arrayOf("*/*"))
+                } catch (e: Exception) {
+                    send(JSONObject().put("type", "pack-error").put("message", "No se pudo abrir el selector de archivos: ${e.message}"))
+                }
+            }
         }
     }
 
@@ -268,6 +282,44 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
         openFd = null
+    }
+
+    // ------------------------------------------------------------ texturas
+
+    private fun pickedPack(uri: Uri?) {
+        if (uri == null) {
+            send(JSONObject().put("type", "pack-cancelled"))
+            return
+        }
+        worker.execute {
+            var fd: ParcelFileDescriptor? = null
+            try {
+                send(JSONObject().put("type", "pack-status").put("text", "Abriendo el paquete…"))
+                val name = displayName(uri)
+                val wanted = assets.open("web/data/item_icons.json").use { TexturePack.pathsFromIconMap(it.readBytes().toString(Charsets.UTF_8)) }
+                fd = contentResolver.openFileDescriptor(uri, "r") ?: throw EngineException("No se pudo abrir el archivo.")
+                val list = ZipArchive(ChannelAccess(FileInputStream(fd.fileDescriptor).channel)).files()
+                val dir = File(filesDir, "native").apply { mkdirs() }
+                val tmp = File(dir, "pack.tmp")
+                tmp.outputStream().buffered().use { out ->
+                    TexturePack.extract(list, wanted, name, out, { send(JSONObject().put("type", "pack-status").put("text", it)) })
+                }
+                val out = File(dir, "pack.bin")
+                if (!tmp.renameTo(out)) throw EngineException("No se pudieron guardar las texturas.")
+                send(JSONObject().put("type", "pack-done").put("url", "/native/pack.bin?t=${System.currentTimeMillis()}"))
+            } catch (e: EngineException) {
+                send(JSONObject().put("type", "pack-error").put("message", e.message ?: "Error"))
+            } catch (e: OutOfMemoryError) {
+                send(JSONObject().put("type", "pack-error").put("message", "El móvil se quedó sin memoria al abrir el paquete."))
+            } catch (e: Exception) {
+                send(JSONObject().put("type", "pack-error").put("message", "No se pudo leer el paquete: ${e.message ?: e.javaClass.simpleName}"))
+            } finally {
+                try {
+                    fd?.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ escaneo

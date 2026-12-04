@@ -77,6 +77,11 @@ for i in sorted(names):
                 got=['x',ps] if CROSS.search(i) else ['b',pu,ps,pf]
     if not got: miss.append(i)
     else: res[i]=got
+# cabezas: la cara del mob (icons.js recorta la cara de la textura de la entidad)
+HEADS={'skeleton_skull':'skeleton/skeleton','wither_skeleton_skull':'skeleton/wither_skeleton','zombie_head':'zombie/zombie',
+       'creeper_head':'creeper/creeper','player_head':'steve','piglin_head':'piglin/piglin'}
+for k,v in HEADS.items(): res[k]=['i','textures/entity/'+v]
+res.pop('dragon_head',None)
 print(len(res),'mapeados',len(miss),'sin icono',file=sys.stderr)
 print(' '.join(miss),file=sys.stderr)
 json.dump(res,open('icons.json','w'),separators=(',',':'),ensure_ascii=False)

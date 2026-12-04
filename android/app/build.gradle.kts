@@ -30,7 +30,7 @@ abstract class CopyWebTask : DefaultTask() {
 val copyWeb = tasks.register<CopyWebTask>("copyWeb") {
     web.from(
         fileTree(rootDir.parentFile) {
-            include("index.html", "css/**", "js/**", "icons/**", "data/names_es.json", "vendor/fflate.js", "vendor/fflate.LICENSE")
+            include("index.html", "css/**", "js/**", "icons/**", "data/names_es.json", "data/item_icons.json", "vendor/fflate.js", "vendor/fflate.LICENSE")
         },
     )
 }

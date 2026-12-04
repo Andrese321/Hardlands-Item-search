@@ -16,6 +16,17 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   en ese cofre, barril, entidad o inventario, con cada **shulker** (o bolsa) desplegable con lo que
   lleva dentro; se abre sola la que tiene lo buscado. En *Jugadores*, «Ver inventario y cofre de
   Ender» enseña inventario, armadura, mano secundaria y cofre de Ender de esa persona.
+- **Como en el juego:** el contenido se ve en casillas de 9 en 9, como el inventario de Minecraft,
+  con el dibujo de cada objeto, su número, el brillo de los encantados y la casilla exacta en la que
+  está (la barra rápida del jugador abajo, la armadura en su sitio…). Al tocar una casilla salen el
+  nombre, el identificador, el nombre personalizado y los encantamientos; las shulkers y bolsas se
+  abren debajo con su propia cuadrícula. Los dibujos salen del **paquete de recursos oficial** de
+  Minecraft Bedrock (las texturas son de Mojang, así que no vienen incluidas): se descarga una vez
+  de [github.com/Mojang/bedrock-samples](https://github.com/Mojang/bedrock-samples/releases/latest)
+  (*Source code (zip)*) y se carga en *Dibujos de los objetos*; se guarda solo en el dispositivo,
+  ya convertido en una imagen pequeña con todos los iconos. Sin cargarlo se ve el nombre en cada
+  casilla, y un objeto sin dibujo se ve como «objeto raro» (los cuadros morados y negros del juego).
+  También hay vista en *Lista*.
 - **Varias cosas a la vez:** separadas por comas, p. ej. `shulker azul, shulker negra`. «Netherita»
   también encuentra lo que en la traducción oficial es «inframundita».
 - **Buscar alrededor de un punto:** antes de abrir el mundo eliges X, Z, dimensión y un radio de
@@ -270,6 +281,9 @@ js/world.js             extracción de objetos (contenedores, entidades, jugador
 js/itemindex.js         lista compacta de objetos (columnas numéricas: millones de montones en pocos MB)
 js/search.js            búsqueda exacta/parecida, nombres y encantamientos
 js/nativeindex.js       lee el índice que crea la app de Android
+js/icons.js             importa el paquete de recursos oficial y dibuja los iconos (atlas en IndexedDB)
+js/inventory.js         cuadrícula de inventario (casillas, detalles, shulkers)
+data/item_icons.json    qué textura usa cada objeto (tools/build-item-icons.py; sin imágenes)
 android/engine/          motor nativo (Kotlin): zip, LevelDB, NBT, objetos
 android/app/             app de Android (WebView con esta interfaz + motor nativo)
 chunks.html             herramienta de borrar chunks

@@ -546,7 +546,7 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
 /* Contenido de un cofre, una shulker o un jugador */
 .contents-dialog { width: min(640px, calc(100vw - 16px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); }
 .contents-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
-.cd-head { position: sticky; top: 0; display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 14px 16px 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.cd-head { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 14px 16px 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .cd-head h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
 .cd-head p { margin: 4px 0 0; }
 .cd-body { padding: 8px 16px 16px; }
@@ -568,3 +568,54 @@ body.native .appnav { display: none; }
 .app-hint { margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
 /* Nombres con códigos de color de Minecraft: fondo oscuro como en el juego. */
 .mc { background: #2b2b2b; color: #fff; border-radius: 4px; padding: 0 4px; }
+
+/* ------------------------------------------------ texturas e inventario como en el juego */
+.tex-card .row-buttons .btn { width: auto; margin: 0; }
+.tex-card ol { padding-left: 1.3em; }
+.tex-state { color: var(--muted); font-weight: 400; }
+.tex-state.ok { color: var(--accent); font-weight: 600; }
+.linkish { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+.cd-tools { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 4px 0 8px; }
+.segs { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg { padding: 5px 10px; white-space: nowrap; border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.seg + .seg { border-left: 1px solid var(--border); }
+.seg.active { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+
+/* un dibujo del atlas: la casilla `n` se elige con background-position */
+.ic { display: inline-block; flex: none; width: 32px; height: 32px; background-image: var(--atlas); background-repeat: no-repeat;
+  background-size: calc(var(--atlas-cols, 32) * 100%) calc(var(--atlas-rows, 1) * 100%); image-rendering: pixelated; }
+/* «objeto raro»: la textura que falta en Minecraft (cuadros morados y negros) */
+.ic-rare { background: conic-gradient(#f800f8 25%, #000 0 50%, #f800f8 0 75%, #000 0) 0 0 / 50% 50%; outline: 1px solid rgb(0 0 0 / 0.3); outline-offset: -1px; transform: scale(0.7); }
+.ic-txt { display: inline-flex; align-items: center; justify-content: center; overflow: hidden; font-size: 8.5px; line-height: 1; text-align: center; color: #1d1d1d; overflow-wrap: anywhere; }
+.cd-ic { width: 24px; height: 24px; align-self: center; }
+.gt-ic { width: 28px; height: 28px; margin-right: 6px; vertical-align: middle; }
+
+.inv-wrap { margin: 2px 0 10px; }
+.inv { display: grid; grid-template-columns: repeat(var(--inv-cols, 9), minmax(0, 44px)); gap: 0; width: max-content; max-width: 100%;
+  padding: 6px; border-radius: 6px; background: #c6c6c6; border: 2px solid; border-color: #fff #555 #555 #fff; }
+.inv-gap { height: 8px; }
+.inv-slot { position: relative; display: grid; place-items: center; aspect-ratio: 1; width: 100%; min-width: 0; margin: 0; padding: 0;
+  background: #8b8b8b; border: 2px solid; border-color: #373737 #fff #fff #373737; color: #fff; font: inherit; cursor: pointer; }
+.inv-slot.empty { cursor: default; }
+.inv-slot .ic { width: 78%; height: 78%; }
+.inv-slot .ic-txt { width: 100%; height: 100%; }
+.inv-slot:hover:not(.empty) { background: #a7a7a7; }
+.inv-slot.sel { background: #b9b9b9; outline: 2px solid #fff; outline-offset: -4px; }
+.inv-slot.hit { box-shadow: inset 0 0 0 2px #ffd23f; }
+.inv-slot.has-inside::before { content: ''; position: absolute; top: 2px; left: 2px; width: 5px; height: 5px; border-radius: 50%; background: #ffd23f; box-shadow: 0 0 0 1px #3f3f3f; }
+.inv-named { position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; background: #55ffff; box-shadow: 0 0 0 1px #3f3f3f; }
+.inv-n { position: absolute; right: 2px; bottom: 0; font: 700 13px/1 ui-monospace, Consolas, monospace; color: #fff; text-shadow: 1.5px 1.5px 0 #3f3f3f; pointer-events: none; }
+.inv-slot.glint::after { content: ''; position: absolute; inset: 11%; pointer-events: none; mix-blend-mode: screen;
+  background: linear-gradient(115deg, transparent 35%, rgb(200 120 255 / 0.65) 50%, transparent 65%) 0 0 / 300% 100%; animation: glint 3.2s linear infinite; }
+@keyframes glint { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+@media (prefers-reduced-motion: reduce) { .inv-slot.glint::after { animation: none; background-position: 50% 0; } }
+
+.inv-info { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.inv-info-head { display: flex; gap: 10px; align-items: flex-start; }
+.inv-big { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 4px; background: #8b8b8b; }
+.inv-big .ic { width: 40px; height: 40px; }
+.inv-big .ic-txt { width: 44px; height: 44px; }
+.inv-info-name { font-weight: 700; overflow-wrap: anywhere; }
+.inv-inside { margin: 8px 0 4px; }
+.inv-info .inv-wrap { margin-bottom: 0; }
