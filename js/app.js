@@ -294,7 +294,7 @@ $('input-folder').addEventListener('change', async (e) => {
 function setupNative() {
   document.body.classList.add('native');
   const zipBtn = $('input-zip').parentElement;
-  zipBtn.lastChild.textContent = ' Abrir archivo .mcworld o .zip';
+  zipBtn.lastChild.textContent = ' Abrir archivo .mcworld, .zip o .tar.gz';
   $('btn-cancel').hidden = false;
   for (const [id, kind] of [['input-zip', 'zip'], ['input-folder', 'folder']]) {
     $(id).addEventListener('click', (e) => {

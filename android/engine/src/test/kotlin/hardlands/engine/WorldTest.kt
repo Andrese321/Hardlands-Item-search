@@ -19,6 +19,32 @@ class WorldTest {
         })
     }
 
+    // .tar.gz de hosting (con nombres de más de 100 caracteres y un archivo que no es del mundo)
+    @Test
+    fun tarGz() {
+        val dir = kotlin.io.path.createTempDirectory("mundo").toFile()
+        try {
+            val head = ByteArray(512)
+            val src = File("../../tests/fixtures/test_world.tar.gz")
+            val n = src.inputStream().use { it.readNBytes(head, 0, 512) }
+            assertEquals("gz", TarArchive.kindOf(head, n))
+            val (count, _) = src.inputStream().use { TarArchive.extract(it, true, dir) }
+            assertTrue(count > 3)
+            assertTrue(dir.walkTopDown().none { it.name == "server.properties" })
+            val files = folderFiles(dir)
+            val worlds = findWorlds(files.map { it.path })
+            assertEquals(1, worlds.size)
+            val idx = scanWorld(files, worlds[0], null, false, object : ScanListener {
+                override fun progress(p: Double, detail: String?) {}
+                override fun status(text: String) {}
+            })
+            assertEquals(18, idx.items.size)
+            assertEquals(10, idx.places.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // Mismos números que da js/world.js con este mundo (ver tests/world.test.js).
     @Test
     fun sinEntidades() {

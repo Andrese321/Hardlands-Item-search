@@ -86,8 +86,16 @@
       <details class="card help">
         <summary>¿Cómo consigo el archivo del mundo?</summary>
         <ul>
-          <li><strong>Servidor dedicado (BDS):</strong> copia la carpeta <code>worlds/&lt;nombre del mundo&gt;</code> y comprímela en .zip (o ábrela como carpeta en PC).</li>
-          <li><strong>Hosting (Aternos, Apex, etc.):</strong> descarga una copia de seguridad del mundo desde el panel o por FTP. El .zip o .tar.gz descargado sirve tal cual.</li>
+          <li><strong>Servidor dedicado (BDS):</strong> BDS (<em>Bedrock Dedicated Server</em>) es el programa de servidor de Mojang. Si lo tienes en tu PC o en un servidor tuyo, copia la carpeta <code>worlds/&lt;nombre del mundo&gt;</code> y comprímela en .zip (o ábrela como carpeta).</li>
+          <li><strong>Hosting (Aternos, Apex, etc.):</strong> casi todos usan BDS por dentro, pero se maneja desde su panel: descarga una copia de seguridad del mundo (desde el panel o por FTP). El .zip o .tar.gz descargado sirve tal cual. Un <strong>.tar.gz</strong> no se puede leer a saltos, así que se descomprime primero: necesita espacio libre como lo que ocupa el mundo (se borra al terminar) y tarda un poco más.</li>
+          <li><strong>Lo más rápido con un .tar.gz grande</strong> (y no hace falta espacio extra cada vez):
+            <ol>
+              <li>Descomprime el .tar.gz (en Android, p. ej. con ZArchiver; en PC, con 7-Zip).</li>
+              <li>Entra en <code>worlds</code> y busca la carpeta del mundo (p. ej. <code>Bedrock level</code>: la que tiene dentro <code>db</code> y <code>level.dat</code>).</li>
+              <li>Comprime <strong>solo esa carpeta</strong> en <strong>.zip sin compresión</strong> (nivel «Almacenar» / <em>Store</em>). Se crea enseguida y ocupa lo mismo que la carpeta, y la app lo lee directamente, sin descomprimir nada.</li>
+              <li>Abre ese .zip con <em>Abrir archivo</em>. Puedes borrar el .tar.gz y la carpeta descomprimida.</li>
+            </ol>
+          </li>
           <li><strong>Realm:</strong> en los ajustes del Realm usa <em>Descargar mundo</em>; el mundo aparecerá entre tus mundos locales y desde ahí lo exportas como .mcworld.</li>
           <li><strong>Mundo local:</strong> en Minecraft, <em>Editar mundo → Exportar mundo</em> crea un .mcworld.</li>
         </ul>

@@ -39,7 +39,22 @@ fun main(args: Array<String>) {
         i++
     }
     Perf.reset()
-    val files = if (input.isDirectory) folderFiles(input) else ZipArchive.open(input).files()
+    val head = ByteArray(512)
+    val headN = if (input.isFile) input.inputStream().use { it.readNBytes(head, 0, 512) } else 0
+    val tarKind = TarArchive.kindOf(head, headN)
+    val files = when {
+        input.isDirectory -> folderFiles(input)
+        tarKind != null -> {
+            // .tar.gz: se descomprime el mundo en una carpeta temporal
+            val tmp = kotlin.io.path.createTempDirectory("mundo").toFile()
+            tmp.deleteOnExit()
+            val t0 = System.nanoTime()
+            val (n, bytes) = input.inputStream().use { TarArchive.extract(it, tarKind == "gz", tmp) }
+            System.err.println("descomprimidos $n archivos (${bytes / 1048576} MB) en ${(System.nanoTime() - t0) / 1_000_000} ms")
+            folderFiles(tmp)
+        }
+        else -> ZipArchive.open(input).files()
+    }
     val worlds = findWorlds(files.map { it.path })
     if (worlds.isEmpty()) throw EngineException("No se encontró ningún mundo.")
     val world = prefix ?: worlds[0]

@@ -24,6 +24,9 @@ import hardlands.engine.Perf
 import hardlands.engine.ScanListener
 import hardlands.engine.ScanStopped
 import hardlands.engine.SourceFile
+import hardlands.engine.TarArchive
+import hardlands.engine.CountingStream
+import hardlands.engine.folderFiles
 import hardlands.engine.TexturePack
 import hardlands.engine.ZipArchive
 import hardlands.engine.findWorlds
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private var options = JSONObject()
     private var files: List<SourceFile>? = null
     private var openFd: ParcelFileDescriptor? = null
+    private var extractedDir: File? = null // mundo sacado de un .tar.gz (se borra al terminar)
 
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> picked(uri, false) }
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> picked(uri, true) }
@@ -99,6 +103,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
+        // restos de un .tar.gz descomprimido si la app se cerró a medias
+        worker.execute { File(cacheDir, TAR_DIR).deleteRecursively() }
         if (savedInstanceState == null) web.loadUrl("https://$HOST/assets/web/index.html")
         else web.restoreState(savedInstanceState)
     }
@@ -211,6 +217,9 @@ class MainActivity : ComponentActivity() {
                     worlds.size == 1 -> runScan(worlds[0])
                     else -> send(JSONObject().put("type", "choose").put("worlds", JSONArray(worlds)))
                 }
+            } catch (e: ScanStopped) {
+                closeSource()
+                send(JSONObject().put("type", "cancelled"))
             } catch (e: EngineException) {
                 fail(e.message ?: "Error")
             } catch (e: OutOfMemoryError) {
@@ -230,17 +239,55 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun zipFiles(uri: Uri): List<SourceFile> {
-        val name = displayName(uri).lowercase()
-        if (name.endsWith(".tar") || name.endsWith(".gz") || name.endsWith(".tgz")) {
-            throw EngineException(
-                "La app lee .zip, .mcworld o la carpeta del mundo. Para un .tar.gz usa la página web " +
-                    "o descomprímelo y elige la carpeta.",
-            )
-        }
         val fd = contentResolver.openFileDescriptor(uri, "r") ?: throw EngineException("No se pudo abrir el archivo.")
         openFd = fd
         val ch = FileInputStream(fd.fileDescriptor).channel
-        return ZipArchive(ChannelAccess(ch)).files()
+        // se mira el contenido (no el nombre): .zip/.mcworld o .tar.gz/.tar
+        val head = ByteArray(512)
+        val n = ch.read(ByteBuffer.wrap(head), 0)
+        val kind = TarArchive.kindOf(head, maxOf(n, 0)) ?: return ZipArchive(ChannelAccess(ch)).files()
+        return tarFiles(ch, kind == "gz")
+    }
+
+    /**
+     * Un .tar.gz solo se puede leer de principio a fin: se descomprimen los archivos
+     * del mundo en la memoria interna de la app y se leen desde ahí (se borran al terminar).
+     */
+    private fun tarFiles(ch: java.nio.channels.FileChannel, gz: Boolean): List<SourceFile> {
+        val size = ch.size()
+        val dir = File(cacheDir, TAR_DIR)
+        dir.deleteRecursively()
+        dir.mkdirs()
+        extractedDir = dir
+        val gb = { b: Long -> String.format(java.util.Locale("es", "ES"), "%.1f", b / 1e9) }
+        val free = dir.usableSpace
+        if (free < size + 300_000_000L) {
+            throw EngineException(
+                "Para abrir un .tar.gz de ${gb(size)} GB la app necesita unos ${gb(size + 300_000_000L)} GB libres " +
+                    "en el móvil (lo descomprime y lo borra al terminar) y hay ${gb(free)} GB. Libera espacio, " +
+                    "o descomprímelo y crea un .zip sin compresión con la carpeta del mundo (ver «¿Cómo consigo el archivo del mundo?»).",
+            )
+        }
+        status("Descomprimiendo el .tar.gz…")
+        ch.position(0)
+        val counter = CountingStream(java.nio.channels.Channels.newInputStream(ch))
+        var last = 0L
+        val t0 = System.nanoTime()
+        val (files, _) = TarArchive.extract(counter, gz, dir, shouldStop = {
+            val t = System.currentTimeMillis()
+            if (t - last >= 250) {
+                last = t
+                val done = counter.count
+                send(
+                    JSONObject().put("type", "progress").put("value", done.toDouble() / maxOf(size, 1L))
+                        .put("detail", "Descomprimiendo el .tar.gz: ${gb(done)} de ${gb(size)} GB"),
+                )
+            }
+            cancelled
+        })
+        Perf.add(Perf.TAR, System.nanoTime() - t0, counter.count)
+        if (files == 0) throw EngineException("El .tar.gz no tiene ningún mundo (carpeta \"db\").")
+        return folderFiles(dir)
     }
 
     /** Ficheros de una carpeta elegida con el selector (sin copiarlos). */
@@ -297,6 +344,8 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
         openFd = null
+        extractedDir?.deleteRecursively()
+        extractedDir = null
     }
 
     // ------------------------------------------------------------ archivo de texto
@@ -431,5 +480,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val HOST = "appassets.androidplatform.net"
+        const val TAR_DIR = "mundo-targz"
     }
 }

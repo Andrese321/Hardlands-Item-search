@@ -13,9 +13,10 @@ object Perf {
     const val ITEMS = 4
     const val INFLATE = 5
     const val WAIT = 6
+    const val TAR = 7
     private val LABELS = arrayOf(
         "leer el archivo", "descomprimir el zip", "leer los .log", "leer la base de datos", "sacar los objetos",
-        "descomprimir la base de datos", "esperar a las tablas",
+        "descomprimir la base de datos", "esperar a las tablas", "descomprimir el .tar.gz",
     )
     private val ns = LongArray(LABELS.size)
     private val bytes = LongArray(LABELS.size)
