@@ -5,7 +5,7 @@ import {
 } from './search.js';
 import { saveIndex, loadIndex, getAliases, setAlias } from './storage.js';
 import { contentsOf, locAt, locCount } from './itemindex.js';
-import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError } from './sizewarn.js';
+import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, markSpeed, checkPreviousCrash, explainError } from './sizewarn.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -69,12 +69,25 @@ function startWorker() {
   state.worker?.terminate();
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data }) => {
-    if (data.type === 'progress') {
+    if (data.type === 'speed') {
+      // tiempo que queda: lo que lleva la búsqueda × lo que falta / lo hecho
+      const t = Date.now();
+      if (!speedStart) speedStart = { t, p: lastProgress };
+      const done = lastProgress - speedStart.p;
+      const left = done > 0.01 ? ((t - speedStart.t) * (1 - lastProgress)) / done : null;
+      const sp = $('progress-speed');
+      sp.hidden = false;
+      sp.textContent = `⏱ ${data.text}` + (left != null ? ` · queda aprox. ${leftText(left)}` : '');
+      markSpeed(data.text);
+    } else if (data.type === 'progress') {
+      lastProgress = data.value;
       $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
       markProgress(data.value, data.detail);
     } else if (data.type === 'status') {
       $('progress-status').textContent = data.text;
       markStatus(data.text);
+      speedStart = null; // fase nueva: el cálculo del tiempo que queda empieza de cero
+      lastProgress = 0;
     } else if (data.type === 'choose') {
       chooseWorld(data.worlds);
     } else if (data.type === 'done') {
@@ -96,7 +109,17 @@ function startWorker() {
   return worker;
 }
 
+let speedStart = null;
+let lastProgress = 0;
+function leftText(ms) {
+  const m = Math.round(ms / 60000);
+  return m < 1 ? 'menos de 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
 function beginScan(message) {
+  speedStart = null;
+  lastProgress = 0;
+  $('progress-speed').hidden = true;
   show('screen-progress');
   $('progress-bar').style.width = '0%';
   $('progress-status').textContent = 'Preparando…';
@@ -261,6 +284,9 @@ async function onIndex(index, fresh) {
   $('world-stats').textContent =
     `${fmt.format(s.total)} objetos · ${fmt.format(s.containers)} contenedores · ` +
     `${fmt.format(s.players)} jugadores · escaneado ${new Date(index.scannedAt).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}`;
+  const tn = $('timing-note');
+  tn.hidden = !index.timing;
+  if (index.timing) tn.textContent = `⏱ Tardó ${index.timing.text.replace(/ en total:/, ':')}`;
   const an = $('area-note');
   const parts = [];
   if (index.area) parts.push(`📍 Solo la zona: ${areaText(index.area)}. Los resultados van del más cercano al más lejano.`);

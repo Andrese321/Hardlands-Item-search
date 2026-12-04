@@ -3,6 +3,19 @@
 import { openArchive } from './archive.js';
 import { findWorlds, scanWorld } from './world.js';
 import { transferList } from './itemindex.js';
+import { now, addTime, timeOf, resetPerf, perfSummary, perfText } from './perf.js';
+
+// Lectura de un fichero, cronometrada (si ya la midió el lector del zip, solo se añade el resto).
+function timedRead(read, size) {
+  return async () => {
+    const inner0 = timeOf('leer') + timeOf('zip');
+    const t0 = now();
+    const out = await read();
+    const inner = timeOf('leer') + timeOf('zip') - inner0;
+    addTime('leer', Math.max(0, now() - t0 - inner), inner ? 0 : size);
+    return out;
+  };
+}
 
 let files = null;
 
@@ -17,8 +30,10 @@ function unpackProgress(p) {
 }
 
 async function fromZip(file) {
+  const t0 = now();
   const arc = await openArchive(file, { onProgress: unpackProgress });
-  return arc.entries.map((e) => ({ path: e.name, size: e.size, read: () => arc.read(e), stream: () => arc.stream(e) }));
+  addTime('abrir', now() - t0, arc.kind === 'zip' ? 0 : file.size);
+  return arc.entries.map((e) => ({ path: e.name, size: e.size, read: timedRead(() => arc.read(e), e.size), stream: () => arc.stream(e) }));
 }
 
 function fromFolder(list) {
@@ -26,7 +41,7 @@ function fromFolder(list) {
     // webkitRelativePath = "MiMundo/db/000005.ldb": quitamos la carpeta elegida
     // solo si con ella no se encuentra el mundo (se resuelve en findWorlds).
     const path = (f.webkitRelativePath || f.name).replace(/\\/g, '/');
-    return { path, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()), stream: () => f.stream() };
+    return { path, size: f.size, read: timedRead(async () => new Uint8Array(await f.arrayBuffer()), f.size), stream: () => f.stream() };
   });
 }
 
@@ -34,12 +49,20 @@ let area = null;
 let entities = true;
 
 async function scan(prefix) {
-  const index = await scanWorld(files, prefix, {
-    area,
-    entities,
-    onProgress: (p, detail) => postMessage({ type: 'progress', value: p, detail }),
-    onStatus: (text) => postMessage({ type: 'status', text }),
-  });
+  // Cada segundo, cuánto se va en cada fase (se ve en la pantalla de progreso).
+  const tick = setInterval(() => postMessage({ type: 'speed', text: perfText() }), 1000);
+  let index;
+  try {
+    index = await scanWorld(files, prefix, {
+      area,
+      entities,
+      onProgress: (p, detail) => postMessage({ type: 'progress', value: p, detail }),
+      onStatus: (text) => postMessage({ type: 'status', text }),
+    });
+  } finally {
+    clearInterval(tick);
+  }
+  index.timing = { ...perfSummary(), text: perfText() };
   // Las columnas de objetos se pasan sin copiarlas (en mundos grandes son muchos MB).
   postMessage({ type: 'done', index }, transferList(index));
 }
@@ -47,6 +70,7 @@ async function scan(prefix) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === 'open') {
+      resetPerf();
       area = data.area || null;
       entities = data.entities !== false;
       postMessage({ type: 'status', text: 'Abriendo archivo…' });

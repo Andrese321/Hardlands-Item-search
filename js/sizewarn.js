@@ -226,7 +226,7 @@ function saveStep(force = false) {
 /** Texto del paso actual («Descomprimiendo… 40 %», «Buscando objetos…»). */
 export function markStatus(text) {
   if (text && text !== step.status) {
-    step = { status: text, pct: null };
+    step = { status: text, pct: null, speed: step.speed };
     saveStep(true);
   }
 }
@@ -240,6 +240,12 @@ export function markProgress(value, detail) {
   const changed = file !== (step.detail || '').split(' · ')[0];
   step.detail = detail;
   saveStep(changed);
+}
+
+/** Tiempos de cada fase (se enseñan si la página se cierra). */
+export function markSpeed(text) {
+  step.speed = text;
+  saveStep();
 }
 
 export function markDone() {
@@ -271,6 +277,7 @@ export function checkPreviousCrash() {
       `La página se cerró mientras procesaba ${info.what} (${sizeText(info.size)}).`,
       ...(info.status ? [`Iba por: «${info.status.replace(/\s*\d+ %$/, '')}»${info.pct != null ? ` (${info.pct} %)` : ''}${info.browser ? ` · navegador: ${info.browser}` : ''}. Si me lo pasas, sé dónde falló.`] : []),
       ...(info.detail ? [`Detalle: ${info.detail}.`] : []),
+      ...(info.speed ? [`Tiempos: ${info.speed}.`] : []),
       info.browser && info.browser !== 'Chrome'
         ? `Con ${info.browser} los archivos muy grandes pueden cerrar la página: prueba en Chrome (normal, no incógnito), que es donde está probada.`
         : isMobile()

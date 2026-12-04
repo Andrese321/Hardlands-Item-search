@@ -540,6 +540,7 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
 .area-box .check input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
 #area-scale-info { margin: 4px 0 0 26px; }
 .area-note { margin: 6px 0 0; }
+.speed-line { display: block; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
 .dist { color: var(--muted); }
 
 /* Contenido de un cofre, una shulker o un jugador */

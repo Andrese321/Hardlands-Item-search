@@ -2,6 +2,7 @@
 // bajo demanda desde un Blob/File, sin cargar todo el archivo en memoria.
 
 import { inflateSync } from '../vendor/fflate.js';
+import { now, addTime } from './perf.js';
 
 async function readRange(blob, start, end) {
   return new Uint8Array(await blob.slice(start, end).arrayBuffer());
@@ -99,10 +100,17 @@ export async function openZip(blob) {
   }
 
   async function read(entry) {
+    let t = now();
     const start = await dataStart(entry);
     const data = await readRange(blob, start, start + entry.compSize);
+    addTime('leer', now() - t, entry.compSize);
     if (entry.method === 0) return data;
-    if (entry.method === 8) return entry.size > 0 ? inflateSync(data, { out: new Uint8Array(entry.size) }) : inflateSync(data);
+    if (entry.method === 8) {
+      t = now();
+      const out = entry.size > 0 ? inflateSync(data, { out: new Uint8Array(entry.size) }) : inflateSync(data);
+      addTime('zip', now() - t, out.length);
+      return out;
+    }
     throw new Error('Método de compresión ZIP no soportado (' + entry.method + ') en ' + entry.name);
   }
 

@@ -10,6 +10,7 @@
 // no existe).
 
 import { inflateSync, unzlibSync } from '../vendor/fflate.js';
+import { now, addTime, timeOf } from './perf.js';
 
 // ---------- utilidades ----------
 
@@ -682,6 +683,14 @@ async function mergeTables(tables, manifest, { wantKey, onEntry, onProgress, sho
   let failed = 0;
   // Avanza el cursor a su siguiente entrada deseada dentro de la tabla abierta.
   const step = (c) => {
+    const t0 = now();
+    try {
+      stepInner(c);
+    } finally {
+      addTime('tablas', now() - t0);
+    }
+  };
+  const stepInner = (c) => {
     for (;;) {
       let r;
       try {
@@ -716,7 +725,9 @@ async function mergeTables(tables, manifest, { wantKey, onEntry, onProgress, sho
       }
       onProgress(done / total, `tabla ${opened} de ${tables.length}: ${t.f.name} (${sizeLabel(t.f.size)}, nivel ${t.level})`);
       try {
-        c.it = tableEntries(await t.f.read(), blockFilter);
+        const file = await t.f.read();
+        addTime('tablas', 0, file.length);
+        c.it = tableEntries(file, blockFilter);
         step(c);
       } catch (e) {
         failed++;
@@ -852,6 +863,8 @@ export async function scanLevelDbNewestFirst(files, {
   for (let pass = twoPass ? 1 : 2; pass <= 2; pass++) {
     for (const f of logs) {
       logDetail = `registro ${f.name} (${sizeLabel(f.size)})${twoPass ? `, pasada ${pass} de 2` : ''}`;
+      const t0 = now();
+      const o0 = timeOf('objetos');
       try {
         await forEachLogRecord(f, (rec) => {
           try {
@@ -879,6 +892,7 @@ export async function scanLevelDbNewestFirst(files, {
       } catch (e) {
         if (pass === 2) fail(`No se pudo leer ${f.name}: ${e.message}`, e);
       }
+      addTime('registros', now() - t0 - (timeOf('objetos') - o0), f.size || 0);
     }
   }
   // Con latestOnly, `newest` sigue sirviendo: claves que ya llegaron de los .log.
@@ -915,9 +929,13 @@ export async function scanLevelDbNewestFirst(files, {
     }
     onProgress(done / total, `tabla ${i + 1} de ${tables.length}: ${f.name} (${sizeLabel(f.size)}, nivel ${level})`);
     try {
-      readTable(await f.read(), (key, seq, value) => {
+      const file = await f.read();
+      const t0 = now();
+      const o0 = timeOf('objetos');
+      readTable(file, (key, seq, value) => {
         if (wantKey(key) && once(key)) onEntry(key, seq, value);
       }, blockFilter);
+      addTime('tablas', now() - t0 - (timeOf('objetos') - o0), file.length);
     } catch (e) {
       failed++;
       fail(`No se pudo leer ${f.name}: ${e.message}`, e);

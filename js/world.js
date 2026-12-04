@@ -4,6 +4,7 @@
 import { scanLevelDbNewestFirst, keyToString, keyTable } from './leveldb.js';
 import { itemBuilder, placeBuilder } from './itemindex.js';
 import { readNbt, readNbtList } from './nbt.js';
+import { now, addTime } from './perf.js';
 
 const TAG_BLOCK_ENTITY = 49; // 0x31
 const TAG_ENTITY = 50; // 0x32 (formato antiguo, antes de 1.18.30)
@@ -514,6 +515,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
     onEntry: (key, seq, value) => {
       keys++;
       if (!value) return; // borrada
+      const t0 = now();
       const k = keyToString(key);
       try {
         handle(k, key, value);
@@ -521,6 +523,7 @@ export async function scanWorld(files, prefix = '', { onProgress = () => {}, onS
         stats.errors++;
         if (stats.errors <= 5) warnings.push(`Dato dañado en la clave ${printable(k)}: ${e.message}`);
       }
+      addTime('objetos', now() - t0, value.length);
     },
   });
 

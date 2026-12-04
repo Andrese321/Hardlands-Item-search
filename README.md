@@ -194,6 +194,9 @@ dispositivo para no tener que volver a abrirlo.
 - **Semilla**: con un .tar.gz deja de leer en cuanto encuentra el level.dat (segundos).
 - El mundo modificado puede pasar de **4 GB** (se usa ZIP64). Probado en el navegador con
   archivos de 4,5 y 5 GB (`tests/browser-zip64.html`).
+- **Medición de tiempos**: mientras lee el mundo se ve cuánto se va en cada fase (leer el archivo,
+  descomprimir el zip, los .log, la base de datos, sacar los objetos), con su velocidad en MB/s y
+  el tiempo que queda; al terminar queda anotado junto al nombre del mundo (`js/perf.js`).
 - Si la página se cerró a mitad de un archivo grande, lo avisa la próxima vez, con el paso, el
   porcentaje y qué fichero de la base de datos estaba leyendo (y cuántas claves y objetos llevaba).
 
