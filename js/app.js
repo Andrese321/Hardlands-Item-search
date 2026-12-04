@@ -309,7 +309,12 @@ function setupNative() {
       native.open(kind, JSON.stringify({ area, entities: $('opt-entities').checked }));
     });
   }
-  window.hlNativeEvent = (data) => (String(data.type).startsWith('pack-') ? onPackEvent(data) : onScanMessage(data));
+  window.hlNativeEvent = (data) => {
+    const type = String(data.type);
+    if (type.startsWith('pack-')) onPackEvent(data);
+    else if (type.startsWith('text-')) onTextFile(data);
+    else onScanMessage(data);
+  };
   const hint = document.querySelector('.size-hint');
   hint.replaceChildren('📱 App de Android: lee el mundo con el motor nativo, mucho más rápido que el navegador. ' +
     'Las otras herramientas (chunks, archivos, semilla) están en ',
@@ -511,6 +516,14 @@ function contentsTools() {
     },
   }, text);
   const tools = h('div', { class: 'cd-tools' }, h('div', { class: 'segs' }, btn('grid', 'Como en el juego'), btn('list', 'Lista')));
+  if (invView === 'grid') {
+    // qué significa cada marca de las casillas
+    tools.append(h('div', { class: 'small muted inv-legend' },
+      h('span', {}, h('i', { class: 'lg lg-inside' }), 'lleva objetos dentro: toca dos veces para abrir'),
+      h('span', {}, h('i', { class: 'lg lg-named' }), 'tiene nombre personalizado'),
+      lastContents?.[3] ? h('span', {}, h('i', { class: 'lg lg-hit' }), 'lo que buscaste') : null,
+      h('span', {}, h('i', { class: 'lg lg-glint' }), 'encantado')));
+  }
   if (!atlasInfo() && invView === 'grid') {
     tools.append(h('div', { class: 'small muted cd-tex' }, 'Sin dibujos de los objetos. ',
       h('button', { type: 'button', class: 'linkish', onclick: startPackImport }, 'Cargar texturas'),
@@ -802,8 +815,24 @@ for (const t of document.querySelectorAll('.tab')) {
 $('input-xuids').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
-  if (!f) return;
-  const { found, all } = addGamertags(await f.text());
+  if (f) loadXuids(await f.text());
+});
+// en la app, el selector de archivos de la página no funciona: lo abre el lado nativo
+$('input-xuids').addEventListener('click', (e) => {
+  if (!native) return;
+  e.preventDefault();
+  $('xuid-status').textContent = 'Elige el archivo de texto…';
+  native.pickText('xuids');
+});
+
+function onTextFile(data) {
+  if (data.type === 'text-file' && data.purpose === 'xuids') loadXuids(data.text);
+  else if (data.type === 'text-error') $('xuid-status').textContent = 'No se pudo leer el archivo: ' + data.message;
+  else $('xuid-status').textContent = '';
+}
+
+function loadXuids(text) {
+  const { found, all } = addGamertags(text);
   gamertags = all;
   const n = Object.keys(found).length;
   const known = state.index ? state.index.players.filter((p) => gamertagOf(p.id)).length : 0;
@@ -811,10 +840,11 @@ $('input-xuids').addEventListener('change', async (e) => {
   $('xuid-status').textContent = !n
     ? 'El archivo no tiene líneas «XUID: gamertag».'
     : `${fmt.format(n)} nombres leídos · ${fmt.format(known)} jugadores de este mundo reconocidos` +
-      (known ? '' : linked ? ' (ningún XUID coincide)' : ' (este mundo no relaciona a sus jugadores con su XUID)');
+      (linked ? ` (de ${fmt.format(linked)} con su cuenta guardada en el mundo${known ? '' : ': ningún XUID coincide'})`
+        : ' (este mundo no guarda la cuenta de sus jugadores; si lo escaneaste con una versión anterior, vuelve a escanearlo)');
   renderPlayers();
   runSearch();
-});
+}
 
 function renderPlayers() {
   const list = $('players');

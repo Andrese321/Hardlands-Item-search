@@ -53,6 +53,8 @@ class MainActivity : ComponentActivity() {
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> picked(uri, false) }
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> picked(uri, true) }
     private val pickPack = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pickedPack(uri) }
+    private val pickTextFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pickedText(uri) }
+    private var textPurpose = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -145,6 +147,19 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun cancel() {
             cancelled = true
+        }
+
+        /** Elegir un archivo de texto (p. ej. xuids.txt con «XUID: gamertag»); llega como evento text-file. */
+        @JavascriptInterface
+        fun pickText(purpose: String) {
+            runOnUiThread {
+                textPurpose = purpose
+                try {
+                    pickTextFile.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+                } catch (e: Exception) {
+                    send(JSONObject().put("type", "text-error").put("message", "No se pudo abrir el selector de archivos: ${e.message}"))
+                }
+            }
         }
 
         /** Elegir el paquete de recursos oficial (.zip/.mcpack) para sacar las texturas de los iconos. */
@@ -282,6 +297,39 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
         openFd = null
+    }
+
+    // ------------------------------------------------------------ archivo de texto
+
+    private fun pickedText(uri: Uri?) {
+        val purpose = textPurpose
+        if (uri == null) {
+            send(JSONObject().put("type", "text-cancelled").put("purpose", purpose))
+            return
+        }
+        worker.execute {
+            try {
+                val bytes = (contentResolver.openInputStream(uri) ?: throw EngineException("No se pudo abrir el archivo.")).use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 4_000_000) throw EngineException("El archivo es demasiado grande para ser una lista de nombres.")
+                    }
+                    out.toByteArray()
+                }
+                send(
+                    JSONObject().put("type", "text-file").put("purpose", purpose).put("name", displayName(uri))
+                        .put("text", bytes.toString(Charsets.UTF_8)),
+                )
+            } catch (e: EngineException) {
+                send(JSONObject().put("type", "text-error").put("purpose", purpose).put("message", e.message ?: "Error"))
+            } catch (e: Exception) {
+                send(JSONObject().put("type", "text-error").put("purpose", purpose).put("message", e.message ?: e.javaClass.simpleName))
+            }
+        }
     }
 
     // ------------------------------------------------------------ texturas
