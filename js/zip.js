@@ -83,7 +83,7 @@ export async function openZip(blob) {
     }
     p += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith('/')) continue;
-    entries.push({ name, size: uncompSize, compSize, method, localOffset, flags, time, date, crc });
+    entries.push({ name, size: uncompSize, compSize, method, localOffset, flags, time, date, crc, nameLen, extraLen });
   }
 
   async function dataStart(entry) {
@@ -99,10 +99,25 @@ export async function openZip(blob) {
     return blob.slice(start, start + entry.compSize);
   }
 
+  // Cabecera local y datos en UNA sola lectura: en Chrome para Android cada
+  // lectura de un archivo elegido es lenta, así que se hacen la mitad. La
+  // cabecera local suele tener el mismo nombre y extra que el directorio
+  // central; se lee un poco de margen por si el extra es más largo.
+  async function readEntryData(entry) {
+    const guess = 30 + (entry.nameLen ?? 0) + (entry.extraLen ?? 0) + 64;
+    const end = Math.min(blob.size, entry.localOffset + guess + entry.compSize);
+    const buf = await readRange(blob, entry.localOffset, end);
+    const hv = dv(buf);
+    if (buf.length < 30 || hv.getUint32(0, true) !== 0x04034b50) throw new Error('ZIP dañado: ' + entry.name);
+    const off = 30 + hv.getUint16(26, true) + hv.getUint16(28, true);
+    if (off + entry.compSize <= buf.length) return buf.subarray(off, off + entry.compSize);
+    const start = await dataStart(entry); // extra local muy largo: segunda lectura
+    return readRange(blob, start, start + entry.compSize);
+  }
+
   async function read(entry) {
     let t = now();
-    const start = await dataStart(entry);
-    const data = await readRange(blob, start, start + entry.compSize);
+    const data = await readEntryData(entry);
     addTime('leer', now() - t, entry.compSize);
     if (entry.method === 0) return data;
     if (entry.method === 8) {
