@@ -238,7 +238,9 @@ private fun itemInfo(o: Map<*, *>): ItemInfo {
         }
     }
     val d = if (dmg != null && dmg != 0.0 && !dmg.isNaN()) dmg.toInt() else 0
-    return ItemInfo(o["Name"] as String, (o["Count"] as Number).toDouble().toInt(), d, name, ench)
+    val sl = num(o["Slot"])
+    val slot = if (sl != null && sl == Math.floor(sl) && sl >= 0 && sl < 255) sl.toInt() else 255
+    return ItemInfo(o["Name"] as String, (o["Count"] as Number).toDouble().toInt(), d, name, ench, slot)
 }
 
 /** emit(info, via, section, parent) → número del montón. */

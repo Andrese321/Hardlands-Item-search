@@ -20,6 +20,7 @@ export function itemBuilder() {
   let id = new Uint16Array(cap);
   let count = new Uint16Array(cap);
   let loc = new Uint32Array(cap);
+  let slot = new Uint8Array(cap);
   const extra = new Map();
   const grow = () => {
     cap *= 2;
@@ -31,6 +32,7 @@ export function itemBuilder() {
     id = g(id, Uint16Array);
     count = g(count, Uint16Array);
     loc = g(loc, Uint32Array);
+    slot = g(slot, Uint8Array);
   };
   return {
     get length() {
@@ -50,6 +52,8 @@ export function itemBuilder() {
       id[n] = k;
       count[n] = Math.min(info.count, 0xffff);
       loc[n] = location;
+      // casilla del contenedor o inventario (255 = sin casilla)
+      slot[n] = Number.isInteger(info.slot) && info.slot >= 0 && info.slot < 255 ? info.slot : 255;
       const inside = parent != null && parent >= 0;
       if (info.damage || info.name || info.ench || (via && via.length) || inside) {
         const e = {};
@@ -76,6 +80,7 @@ export function itemBuilder() {
         id[w] = id[r];
         count[w] = count[r];
         loc[w] = loc[r];
+        slot[w] = slot[r];
         newIndex[r] = w;
         const e = extra.get(r);
         if (e) moved.set(w, e);
@@ -92,7 +97,7 @@ export function itemBuilder() {
       return { stacks, total };
     },
     done() {
-      return { ids, id: id.slice(0, n), count: count.slice(0, n), loc: loc.slice(0, n), extra };
+      return { ids, id: id.slice(0, n), count: count.slice(0, n), loc: loc.slice(0, n), slot: slot.slice(0, n), extra };
     },
   };
 }
@@ -191,6 +196,7 @@ export function itemAt(index, i) {
   const it = index.items;
   const e = it.extra.get(i);
   const o = { id: it.ids[it.id[i]], count: it.count[i], loc: it.loc[i] };
+  if (it.slot && it.slot[i] !== 255) o.slot = it.slot[i];
   return e ? Object.assign(o, e) : o;
 }
 
@@ -237,5 +243,5 @@ export function itemsOf(index) {
 /** Arrays que se pueden pasar entre hilos sin copiarlos. */
 export function transferList(index) {
   const L = index.locations;
-  return [index.items.id.buffer, index.items.count.buffer, index.items.loc.buffer, L.kind.buffer, L.type.buffer, L.dim.buffer, L.x.buffer, L.y.buffer, L.z.buffer];
+  return [index.items.id.buffer, index.items.count.buffer, index.items.loc.buffer, ...(index.items.slot ? [index.items.slot.buffer] : []), L.kind.buffer, L.type.buffer, L.dim.buffer, L.x.buffer, L.y.buffer, L.z.buffer];
 }

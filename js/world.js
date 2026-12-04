@@ -276,6 +276,8 @@ function num(v) {
 function itemInfo(o) {
   const tag = o.tag && typeof o.tag === 'object' ? o.tag : null;
   const info = { id: o.Name, count: o.Count };
+  const slot = num(o.Slot);
+  if (slot != null) info.slot = slot;
   const dmg = num(o.Damage);
   if (dmg) info.damage = dmg;
   if (tag) {

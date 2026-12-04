@@ -16,7 +16,8 @@ class ItemExtra(
     var parent: Int,
 )
 
-class ItemInfo(val id: String, val count: Int, val damage: Int, val name: String?, val ench: List<IntArray>?)
+/** slot = casilla del contenedor o inventario (255 = sin casilla). */
+class ItemInfo(val id: String, val count: Int, val damage: Int, val name: String?, val ench: List<IntArray>?, val slot: Int = 255)
 
 class ItemBuilder {
     val ids = ArrayList<String>()
@@ -24,6 +25,7 @@ class ItemBuilder {
     internal var id = ShortList()
     internal var count = ShortList()
     internal var loc = IntList()
+    internal var slot = ByteList()
     val extra = HashMap<Int, ItemExtra>()
     val size get() = id.size
 
@@ -39,6 +41,7 @@ class ItemBuilder {
         id.add(k)
         count.add(minOf(info.count, 0xffff))
         loc.add(location)
+        slot.add(info.slot)
         val inside = parent >= 0
         if (info.damage != 0 || info.name != null || info.ench != null || via.isNotEmpty() || inside) {
             extra[n] = ItemExtra(info.damage, info.name, info.ench, via.ifEmpty { null }, if (inside) parent else -1)
@@ -61,6 +64,7 @@ class ItemBuilder {
             id.data[w] = id.data[r]
             count.data[w] = count.data[r]
             loc.data[w] = loc.data[r]
+            slot.data[w] = slot.data[r]
             newIndex[r] = w
             extra[r]?.let { moved[w] = it }
             w++
@@ -68,6 +72,7 @@ class ItemBuilder {
         id.size = w
         count.size = w
         loc.size = w
+        slot.size = w
         extra.clear()
         for ((k, e) in moved) {
             if (e.parent >= 0) e.parent = newIndex[e.parent]
@@ -263,7 +268,7 @@ class WorldIndex(
             }
         }
         val head = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-        head.put("HLIX".toByteArray(Charsets.US_ASCII)).putInt(1).putInt(header.size)
+        head.put("HLIX".toByteArray(Charsets.US_ASCII)).putInt(2).putInt(header.size)
         raw(head.array())
         raw(header)
         pad()
@@ -294,6 +299,7 @@ class WorldIndex(
         ints(places.y.data, m)
         ints(places.z.data, m)
         for (col in arrayOf(xi, xd, xp, xv, xm)) ints(col, col.size)
+        bytes(items.slot.data, n) // formato 2: casilla de cada montón
         d.flush()
     }
 }

@@ -10,7 +10,7 @@ export function decodeNativeIndex(buffer) {
   const magic = String.fromCharCode(...bytes.subarray(0, 4));
   if (magic !== 'HLIX') throw new Error('El índice de la app no es válido.');
   const format = dv.getUint32(4, true);
-  if (format !== 1) throw new Error('Índice de una versión distinta de la app: actualiza la app o la página.');
+  if (format !== 1 && format !== 2) throw new Error('Índice de una versión distinta de la app: actualiza la app o la página.');
   const headLen = dv.getUint32(8, true);
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + headLen)));
   let off = 12 + headLen;
@@ -42,6 +42,7 @@ export function decodeNativeIndex(buffer) {
   const xp = take(Int32Array, e);
   const xv = take(Int32Array, e);
   const xm = take(Int32Array, e);
+  const slot = format >= 2 ? take(Uint8Array, n) : null; // casilla de cada montón
 
   const extra = new Map();
   for (let j = 0; j < e; j++) {
@@ -64,7 +65,7 @@ export function decodeNativeIndex(buffer) {
     worldName: head.worldName,
     area: head.area,
     scannedAt: head.scannedAt,
-    items: { ids: head.ids, id, count, loc, extra },
+    items: { ids: head.ids, id, count, loc, ...(slot ? { slot } : {}), extra },
     locations: { types: head.types, kind, type, dim, x, y, z, extra: locExtra },
     players: head.players,
     stats: head.stats,
