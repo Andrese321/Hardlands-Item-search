@@ -1,6 +1,6 @@
 import './version.js';
 import {
-  prepare, search, groupByPlace, itemLabel, entityLabel, enchantLabel, nearDistance,
+  prepare, search, groupByPlace, itemLabel, entityLabel, enchantLabel, nearDistance, nearCircles,
   DIMENSIONS, CONTAINERS, PLAYER_SECTIONS, EXACT,
 } from './search.js';
 import { saveIndex, loadIndex, getAliases, setAlias, getGamertags, addGamertags } from './storage.js';
@@ -686,7 +686,9 @@ function renderPlace(place, hitId = null) {
   const area = state.index.area;
   const near = nearFilter();
   if (near && loc.kind !== 'player' && loc.x != null) {
-    detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(nearDistance(near, loc)))} bloques de ${playerName(near.player)}`));
+    const c = coveringCircle(near, loc);
+    detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(nearDistance(near, loc)))} bloques de ${playerName(near.player)}` +
+      (c && c.player !== near.player ? ` (cerca de ${playerName(c.player)})` : '')));
   } else if (area && loc.x != null) {
     detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(Math.hypot(loc.x - area.x, loc.z - area.z)))} bloques del punto`));
   }
@@ -751,77 +753,136 @@ function renderGroup(g) {
 
 // ---------------------------------------------------------------- alrededor de un jugador
 
-const RADII = [16, 32, 64, 128, 256];
-const RADIUS_KEY = 'hardlands-near-radius';
+const MAX_NEAR = 2000;
+const QUICK_RADII = [50, 100, 500, 1000, 2000];
+const NEAR_KEY = 'hardlands-near';
 
-function savedRadius() {
+function savedNear() {
   try {
-    const r = Number(localStorage.getItem(RADIUS_KEY));
-    return RADII.includes(r) ? r : 32;
+    const v = JSON.parse(localStorage.getItem(NEAR_KEY)) || {};
+    const r = Math.round(Number(v.r));
+    return { r: r >= 1 && r <= MAX_NEAR ? r : 100, extend: v.extend !== false };
   } catch {
-    return 32;
+    return { r: 100, extend: true };
   }
 }
 
-/** {player, dim, x, z, r} del filtro «alrededor», o null. */
+function saveNear() {
+  try {
+    localStorage.setItem(NEAR_KEY, JSON.stringify({ r: state.near.r, extend: state.near.extend }));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+/** {player, dim, x, z, r, circles} del filtro «alrededor», o null. */
 function nearFilter() {
   if (!state.near || !state.index) return null;
   const p = state.index.players.find((x) => x.id === state.near.player);
   if (!p || p.x == null) return null;
-  return { player: p.id, dim: p.dim, x: p.x, y: p.y, z: p.z, r: state.near.r };
+  const near = { player: p.id, dim: p.dim, x: p.x, y: p.y, z: p.z, r: state.near.r };
+  near.circles = nearCircles(near, state.index.players, state.near.extend);
+  return near;
 }
 
 /** Busca en lo que lleva el jugador y en lo que hay a su alrededor. */
 function searchAround(id) {
+  const prev = state.near ?? savedNear();
   state.player = null;
-  state.near = { player: id, r: state.near?.r ?? savedRadius() };
+  state.near = { player: id, r: prev.r, extend: prev.extend };
   $('query').value = '';
   selectTab('search');
   runSearch();
-  window.scrollTo({ top: 0 });
+  $('player-filter').scrollIntoView({ block: 'start' });
 }
 
-/** Los demás jugadores cuya última posición está a r bloques o menos. */
+/** Centro más cercano que cubre el sitio (el del jugador o el de otro que estaba dentro). */
+function coveringCircle(near, loc) {
+  let best = null;
+  for (const c of near.circles) {
+    const d = Math.hypot(loc.x - c.x, loc.z - c.z);
+    if (d <= near.r && (!best || d < best.d)) best = { c, d };
+  }
+  return best?.c ?? null;
+}
+
+/** Los demás jugadores cuya última posición está dentro de los círculos. */
 function playersNear(near) {
   return state.index.players
-    .filter((p) => p.id !== near.player)
-    .map((p) => ({ p, d: nearDistance(near, p) }))
-    .filter((x) => x.d <= near.r)
+    .filter((p) => p.id !== near.player && p.x != null && p.dim === near.dim)
+    .map((p) => ({ p, d: nearDistance(near, p), c: coveringCircle(near, p) }))
+    .filter((x) => x.c)
     .sort((a, b) => a.d - b.d);
 }
 
+/** Aviso si se escaneó solo una zona y los círculos se salen de ella. */
+function areaWarning(near) {
+  const a = state.index.area;
+  if (!a) return null;
+  const out = a.dim !== near.dim || near.circles.some((c) => Math.hypot(c.x - a.x, c.z - a.z) + near.r > a.r);
+  if (!out) return null;
+  return h('div', { class: 'small near-warn' },
+    `⚠ Solo escaneaste una zona (${areaText(a)}) y parte de la búsqueda se sale de ella: lo que esté fuera no aparece. ` +
+    'Para buscar alrededor sin huecos, escanea el mundo entero o una zona que lo cubra.');
+}
+
 function nearPanel(near) {
-  const radius = h('div', { class: 'segs near-r' }, RADII.map((r) => h('button', {
+  const setRadius = (v) => {
+    const r = Math.round(Number(v));
+    if (!(r >= 1)) return runSearch();
+    state.near.r = Math.min(r, MAX_NEAR);
+    saveNear();
+    runSearch();
+  };
+  const input = h('input', { type: 'number', class: 'near-input', min: '1', max: String(MAX_NEAR), step: '1', inputmode: 'numeric', value: String(near.r), 'aria-label': 'Radio en bloques' });
+  input.addEventListener('change', () => setRadius(input.value));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      input.blur();
+    }
+  });
+  const quick = h('div', { class: 'segs near-r' }, QUICK_RADII.map((r) => h('button', {
     type: 'button',
     class: 'seg' + (r === near.r ? ' active' : ''),
     'aria-pressed': String(r === near.r),
-    onclick: () => {
-      state.near.r = r;
-      try {
-        localStorage.setItem(RADIUS_KEY, String(r));
-      } catch {
-        /* sin almacenamiento */
-      }
-      runSearch();
-    },
-  }, String(r))));
+    onclick: () => setRadius(r),
+  }, fmt.format(r))));
+  const extra = near.circles.length - 1;
+  const extend = h('label', { class: 'near-extend small' },
+    h('input', {
+      type: 'checkbox',
+      checked: state.near.extend,
+      onchange: (e) => {
+        state.near.extend = e.target.checked;
+        saveNear();
+        runSearch();
+      },
+    }),
+    ' Buscar también alrededor de los jugadores que estén dentro del radio',
+    state.near.extend && extra ? h('span', { class: 'muted' }, ` (+${fmt.format(extra)} ${extra === 1 ? 'círculo' : 'círculos'})`) : null);
   const others = playersNear(near);
   const list = h('details', { class: 'near-players' },
     h('summary', {}, others.length === 1 ? '1 jugador cerca' : `${fmt.format(others.length)} jugadores cerca`),
     others.length
-      ? h('ul', {}, others.map(({ p, d }) => h('li', {},
+      ? h('ul', {}, others.map(({ p, d, c }) => h('li', {},
         h('div', {}, h('strong', {}, playerName(p.id)),
-          h('span', { class: 'small muted' }, ` · a ${fmt.format(Math.round(d))} bloques · `, coords(p), ` · ×${fmt.format(p.total)}`)),
+          h('span', { class: 'small muted' }, ` · a ${fmt.format(Math.round(d))} bloques`,
+            c.player !== near.player ? ` (dentro del radio de ${playerName(c.player)})` : '',
+            ' · ', coords(p), ` · ×${fmt.format(p.total)}`)),
         h('div', { class: 'actions' },
           h('button', { type: 'button', class: 'btn small', onclick: () => openPlayer(p.id) }, 'Ver inventario'),
           h('button', { type: 'button', class: 'btn small', onclick: () => searchAround(p.id) }, 'Buscar alrededor de este')))))
-      : h('p', { class: 'small muted' }, 'Nadie tiene su última posición a esa distancia.'));
+      : h('p', { class: 'small muted' }, 'Nadie tiene su última posición dentro del radio.'));
   return h('div', { class: 'near' },
     h('div', { class: 'near-head' },
       h('span', {}, 'Alrededor de ', h('strong', {}, playerName(near.player)), ' y su inventario'),
       h('button', { class: 'btn small', onclick: () => { state.near = null; runSearch(); } }, 'Quitar filtro')),
-    h('div', { class: 'small muted' }, 'Última posición: ', coords(near), ` · ${dimName(near.dim)} · radio en bloques:`),
-    radius,
+    h('div', { class: 'small muted' }, 'Última posición: ', coords(near), ` · ${dimName(near.dim)}`),
+    h('div', { class: 'near-radius' }, h('span', {}, 'Radio:'), input, h('span', { class: 'small muted' }, `bloques (máx. ${fmt.format(MAX_NEAR)})`)),
+    quick,
+    extend,
+    areaWarning(near),
     list);
 }
 

@@ -20,9 +20,11 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   lleva dentro; se abre sola la que tiene lo buscado. En *Jugadores*, «Ver inventario y cofre de
   Ender» enseña inventario, armadura, mano secundaria y cofre de Ender de esa persona.
 - **Buscar alrededor de un jugador:** en *Jugadores*, «Buscar alrededor» busca en lo que lleva esa
-  persona y en los cofres, barriles, entidades… que hay a 16, 32, 64, 128 o 256 bloques de su última
-  posición (sin escribir nada salen todos). En un desplegable aparte salen los jugadores cuya última
-  posición está a esa distancia.
+  persona y en los cofres, barriles, entidades… que hay en el radio que elijas (hasta 2.000 bloques)
+  alrededor de su última posición; sin escribir nada salen todos. Si otro jugador está dentro de ese
+  radio, se busca también en un radio igual alrededor de él (lo del principio se queda); se puede
+  desactivar. En un desplegable aparte salen los jugadores que están dentro. Funciona con el mundo
+  entero o con una zona escaneada; si la búsqueda se sale de la zona, lo avisa.
 - **Como en el juego:** el contenido se ve en casillas de 9 en 9, como el inventario de Minecraft,
   con el dibujo de cada objeto, su número, el brillo de los encantados y la casilla exacta en la que
   está (la barra rápida del jugador abajo, la armadura en su sitio…). Al tocar una casilla salen el

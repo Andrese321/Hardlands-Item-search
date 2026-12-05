@@ -215,20 +215,43 @@ function enchantText(ench) {
  * @returns Array<{id,label,score,exact,reason,total,records:[número de montón...]}>
  */
 /**
- * ¿Está el sitio alrededor del jugador? near = {player, dim, x, z, r}: cuenta lo
- * que lleva ese jugador (inventario, cofre de Ender…) y los contenedores y
- * entidades a r bloques o menos (en horizontal) de su última posición. Los
- * demás jugadores no: salen aparte, en «Jugadores cerca».
+ * ¿Está el sitio alrededor del jugador? near = {player, dim, x, z, r, circles?}:
+ * cuenta lo que lleva ese jugador (inventario, cofre de Ender…) y los
+ * contenedores y entidades a r bloques o menos (en horizontal) de su última
+ * posición o del centro de cualquiera de los círculos añadidos (los de los
+ * jugadores que había dentro del primero). Los demás jugadores no: salen
+ * aparte, en «Jugadores cerca».
  */
 export function isNear(near, loc) {
   if (loc.kind === 'player') return loc.player === near.player;
-  return nearDistance(near, loc) <= near.r;
+  if (loc.x == null || loc.dim !== near.dim) return false;
+  const r2 = near.r * near.r;
+  for (const c of near.circles ?? [near]) {
+    const dx = loc.x - c.x;
+    const dz = loc.z - c.z;
+    if (dx * dx + dz * dz <= r2) return true;
+  }
+  return false;
 }
 
 /** Distancia en horizontal (bloques) entre el jugador y un sitio; Infinity si no se sabe o es otra dimensión. */
 export function nearDistance(near, loc) {
   if (loc.x == null || near.x == null || loc.dim !== near.dim) return Infinity;
   return Math.hypot(loc.x - near.x, loc.z - near.z);
+}
+
+/**
+ * Círculos de la búsqueda: el del jugador y, si `extend`, uno igual alrededor de
+ * cada jugador cuya última posición está dentro del primero (lo del principio se queda).
+ */
+export function nearCircles(near, players, extend = true) {
+  const circles = [{ x: near.x, z: near.z, player: near.player }];
+  if (!extend) return circles;
+  for (const p of players) {
+    if (p.id === near.player || p.x == null) continue;
+    if (nearDistance(near, p) <= near.r) circles.push({ x: p.x, z: p.z, player: p.id });
+  }
+  return circles;
 }
 
 export function search(index, prepared, query, filters = {}) {
