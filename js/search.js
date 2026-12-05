@@ -214,13 +214,30 @@ function enchantText(ench) {
 /**
  * @returns Array<{id,label,score,exact,reason,total,records:[número de montón...]}>
  */
+/**
+ * ¿Está el sitio alrededor del jugador? near = {player, dim, x, z, r}: cuenta lo
+ * que lleva ese jugador (inventario, cofre de Ender…) y los contenedores y
+ * entidades a r bloques o menos (en horizontal) de su última posición. Los
+ * demás jugadores no: salen aparte, en «Jugadores cerca».
+ */
+export function isNear(near, loc) {
+  if (loc.kind === 'player') return loc.player === near.player;
+  return nearDistance(near, loc) <= near.r;
+}
+
+/** Distancia en horizontal (bloques) entre el jugador y un sitio; Infinity si no se sabe o es otra dimensión. */
+export function nearDistance(near, loc) {
+  if (loc.x == null || near.x == null || loc.dim !== near.dim) return Infinity;
+  return Math.hypot(loc.x - near.x, loc.z - near.z);
+}
+
 export function search(index, prepared, query, filters = {}) {
   // Varias cosas a la vez separadas por comas: «shulker azul, shulker negra».
   const parts = String(query).split(',').map(normalize).filter(Boolean);
   const q = parts.join(' ');
   const best = (text) => Math.max(...parts.map((p) => score(p, text)));
-  const { kind = 'all', dim = 'all', player = null } = filters;
-  if (!q && !player) return [];
+  const { kind = 'all', dim = 'all', player = null, near = null } = filters;
+  if (!q && !player && !near) return [];
 
   const idScores = new Map();
   for (const [id, { texts }] of prepared.ids) {
@@ -241,6 +258,7 @@ export function search(index, prepared, query, filters = {}) {
     if (kind !== 'all' && loc.kind !== kind) continue;
     if (dim !== 'all' && String(loc.dim) !== String(dim)) continue;
     if (player && loc.player !== player) continue;
+    if (near && !isNear(near, loc)) continue;
     let s = base;
     let reason = null;
     if (q && ex?.name) {

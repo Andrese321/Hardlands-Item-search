@@ -195,6 +195,14 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
   font-size: 0.9rem;
 }
 
+.player-filter:has(.near) { display: block; }
+.near { display: grid; gap: 6px; }
+.near-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.near-r { justify-self: start; max-width: 100%; }
+.near-players summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.near-players ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.near-players li { background: var(--surface); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+
 .results { display: grid; gap: 8px; }
 
 .group { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }

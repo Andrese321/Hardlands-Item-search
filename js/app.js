@@ -1,6 +1,6 @@
 import './version.js';
 import {
-  prepare, search, groupByPlace, itemLabel, entityLabel, enchantLabel,
+  prepare, search, groupByPlace, itemLabel, entityLabel, enchantLabel, nearDistance,
   DIMENSIONS, CONTAINERS, PLAYER_SECTIONS, EXACT,
 } from './search.js';
 import { saveIndex, loadIndex, getAliases, setAlias, getGamertags, addGamertags } from './storage.js';
@@ -42,6 +42,7 @@ const state = {
   kind: 'all',
   dim: 'all',
   player: null,
+  near: null, // {player, r}: buscar alrededor de un jugador
   worker: null,
 };
 
@@ -350,6 +351,7 @@ async function onIndex(index, fresh) {
   state.prepared = prepare(index, state.names);
   state.aliases = getAliases(index.worldName);
   state.player = null;
+  state.near = null;
   if (fresh) saveIndex(index).catch(() => {});
 
   $('world-name').textContent = index.worldName;
@@ -682,7 +684,12 @@ function renderPlace(place, hitId = null) {
     detail.push(coords(loc) ?? 'Posición desconocida', ` · ${dimName(loc.dim)}`);
   }
   const area = state.index.area;
-  if (area && loc.x != null) detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(Math.hypot(loc.x - area.x, loc.z - area.z)))} bloques del punto`));
+  const near = nearFilter();
+  if (near && loc.kind !== 'player' && loc.x != null) {
+    detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(nearDistance(near, loc)))} bloques de ${playerName(near.player)}`));
+  } else if (area && loc.x != null) {
+    detail.push(h('span', { class: 'dist' }, ` · a ${fmt.format(Math.round(Math.hypot(loc.x - area.x, loc.z - area.z)))} bloques del punto`));
+  }
   if (via.length) {
     detail.push(h('br'), 'Dentro de: ' + via.map((id) => itemLabel(id, state.names)).join(' → '));
   }
@@ -742,6 +749,82 @@ function renderGroup(g) {
   return details;
 }
 
+// ---------------------------------------------------------------- alrededor de un jugador
+
+const RADII = [16, 32, 64, 128, 256];
+const RADIUS_KEY = 'hardlands-near-radius';
+
+function savedRadius() {
+  try {
+    const r = Number(localStorage.getItem(RADIUS_KEY));
+    return RADII.includes(r) ? r : 32;
+  } catch {
+    return 32;
+  }
+}
+
+/** {player, dim, x, z, r} del filtro «alrededor», o null. */
+function nearFilter() {
+  if (!state.near || !state.index) return null;
+  const p = state.index.players.find((x) => x.id === state.near.player);
+  if (!p || p.x == null) return null;
+  return { player: p.id, dim: p.dim, x: p.x, y: p.y, z: p.z, r: state.near.r };
+}
+
+/** Busca en lo que lleva el jugador y en lo que hay a su alrededor. */
+function searchAround(id) {
+  state.player = null;
+  state.near = { player: id, r: state.near?.r ?? savedRadius() };
+  $('query').value = '';
+  selectTab('search');
+  runSearch();
+  window.scrollTo({ top: 0 });
+}
+
+/** Los demás jugadores cuya última posición está a r bloques o menos. */
+function playersNear(near) {
+  return state.index.players
+    .filter((p) => p.id !== near.player)
+    .map((p) => ({ p, d: nearDistance(near, p) }))
+    .filter((x) => x.d <= near.r)
+    .sort((a, b) => a.d - b.d);
+}
+
+function nearPanel(near) {
+  const radius = h('div', { class: 'segs near-r' }, RADII.map((r) => h('button', {
+    type: 'button',
+    class: 'seg' + (r === near.r ? ' active' : ''),
+    'aria-pressed': String(r === near.r),
+    onclick: () => {
+      state.near.r = r;
+      try {
+        localStorage.setItem(RADIUS_KEY, String(r));
+      } catch {
+        /* sin almacenamiento */
+      }
+      runSearch();
+    },
+  }, String(r))));
+  const others = playersNear(near);
+  const list = h('details', { class: 'near-players' },
+    h('summary', {}, others.length === 1 ? '1 jugador cerca' : `${fmt.format(others.length)} jugadores cerca`),
+    others.length
+      ? h('ul', {}, others.map(({ p, d }) => h('li', {},
+        h('div', {}, h('strong', {}, playerName(p.id)),
+          h('span', { class: 'small muted' }, ` · a ${fmt.format(Math.round(d))} bloques · `, coords(p), ` · ×${fmt.format(p.total)}`)),
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'btn small', onclick: () => openPlayer(p.id) }, 'Ver inventario'),
+          h('button', { type: 'button', class: 'btn small', onclick: () => searchAround(p.id) }, 'Buscar alrededor de este')))))
+      : h('p', { class: 'small muted' }, 'Nadie tiene su última posición a esa distancia.'));
+  return h('div', { class: 'near' },
+    h('div', { class: 'near-head' },
+      h('span', {}, 'Alrededor de ', h('strong', {}, playerName(near.player)), ' y su inventario'),
+      h('button', { class: 'btn small', onclick: () => { state.near = null; runSearch(); } }, 'Quitar filtro')),
+    h('div', { class: 'small muted' }, 'Última posición: ', coords(near), ` · ${dimName(near.dim)} · radio en bloques:`),
+    radius,
+    list);
+}
+
 let searchTimer;
 function scheduleSearch() {
   clearTimeout(searchTimer);
@@ -752,7 +835,11 @@ function runSearch() {
   if (!state.index) return;
   const query = $('query').value;
   const pf = $('player-filter');
-  if (state.player) {
+  const near = nearFilter();
+  if (near) {
+    pf.hidden = false;
+    pf.replaceChildren(nearPanel(near));
+  } else if (state.player) {
     pf.hidden = false;
     pf.replaceChildren(
       h('span', {}, 'Objetos de ', h('strong', {}, playerName(state.player))),
@@ -764,15 +851,17 @@ function runSearch() {
 
   const results = $('results');
   const summary = $('summary');
-  if (!query.trim() && !state.player) {
+  if (!query.trim() && !state.player && !near) {
     summary.textContent = '';
     results.replaceChildren(h('div', { class: 'empty' }, 'Escribe el nombre de un objeto en español o en inglés.'));
     return;
   }
-  const groups = search(state.index, state.prepared, query, { kind: state.kind, dim: state.dim, player: state.player });
+  const groups = search(state.index, state.prepared, query, { kind: state.kind, dim: state.dim, player: state.player, near });
   if (!groups.length) {
     summary.textContent = '';
-    results.replaceChildren(h('div', { class: 'empty' }, 'No se ha encontrado nada con ese nombre.'));
+    results.replaceChildren(h('div', { class: 'empty' }, near && !query.trim()
+      ? 'No hay objetos a esa distancia ni en su inventario.'
+      : 'No se ha encontrado nada con ese nombre.'));
     return;
   }
   const exact = groups.filter((g) => g.score >= EXACT).length;
@@ -885,12 +974,14 @@ function renderPlayers() {
             class: 'btn small',
             onclick: () => {
               state.player = p.id;
+              state.near = null;
               $('query').value = '';
               selectTab('search');
               runSearch();
             },
           }, 'Ver sus objetos'),
           h('button', { class: 'btn small', onclick: () => openPlayer(p.id) }, 'Ver inventario y cofre de Ender'),
+          p.x != null ? h('button', { class: 'btn small', onclick: () => searchAround(p.id) }, 'Buscar alrededor') : null,
           h('button', {
             class: 'btn small',
             onclick: () => {

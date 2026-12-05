@@ -19,6 +19,10 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   en ese cofre, barril, entidad o inventario, con cada **shulker** (o bolsa) desplegable con lo que
   lleva dentro; se abre sola la que tiene lo buscado. En *Jugadores*, «Ver inventario y cofre de
   Ender» enseña inventario, armadura, mano secundaria y cofre de Ender de esa persona.
+- **Buscar alrededor de un jugador:** en *Jugadores*, «Buscar alrededor» busca en lo que lleva esa
+  persona y en los cofres, barriles, entidades… que hay a 16, 32, 64, 128 o 256 bloques de su última
+  posición (sin escribir nada salen todos). En un desplegable aparte salen los jugadores cuya última
+  posición está a esa distancia.
 - **Como en el juego:** el contenido se ve en casillas de 9 en 9, como el inventario de Minecraft,
   con el dibujo de cada objeto, su número, el brillo de los encantados y la casilla exacta en la que
   está (la barra rápida del jugador abajo, la armadura en su sitio…). Al tocar una casilla salen el
