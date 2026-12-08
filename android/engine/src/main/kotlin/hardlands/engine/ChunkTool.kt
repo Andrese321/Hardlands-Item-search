@@ -84,7 +84,7 @@ private fun digpKey(x: Int, z: Int, dim: Int): ByteArray {
 }
 
 /** Identificador de un chunk en 64 bits (nunca 0). */
-internal fun chunkId(dim: Int, x: Int, z: Int): Long =
+fun chunkId(dim: Int, x: Int, z: Int): Long =
     ((dim + 1).toLong() shl 56) or ((x.toLong() and 0xFFFFFFFL) shl 28) or (z.toLong() and 0xFFFFFFFL)
 
 /** Tabla long → int con direccionamiento abierto (la clave 0 no se usa). */
