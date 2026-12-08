@@ -20,10 +20,10 @@
     </div>
   </header>
   <nav class="appnav">
-    <a href="./">Objetos</a>
+    <a href="index.html">Objetos</a>
     <a href="chunks.html" aria-current="page">Chunks</a>
-    <a href="files.html">Archivos</a>
-    <a href="seed.html">Semilla</a>
+    <a href="files.html" class="web-only">Archivos</a>
+    <a href="seed.html" class="web-only">Semilla</a>
   </nav>
 
   <main>
@@ -59,6 +59,7 @@
         <h2>Un momento…</h2>
         <p id="progress-status" class="muted">Preparando…</p>
         <div class="bar"><div id="progress-bar"></div></div>
+        <button id="btn-cancel" type="button" class="btn small" hidden>Cancelar</button>
       </div>
     </section>
 
@@ -137,6 +138,51 @@
           <span><i class="sw sw-player"></i>Jugador</span>
           <span><i class="sw sw-zone"></i>Rectángulo</span>
         </div>
+        <div class="legend small map-legend-filters" hidden>
+          <span id="lg-ground"><i class="sw sw-f-ground"></i>Muchos objetos en el suelo</span>
+          <span id="lg-player"><i class="sw sw-f-player"></i>Objetos de jugadores</span>
+          <span id="lg-terrain"><i class="sw sw-f-terrain"></i>Solo terreno</span>
+          <span id="lg-terrain-near"><i class="sw sw-f-terrain-near"></i>Solo terreno con un jugador cerca</span>
+          <span><i class="sw sw-f-split"></i>Varios filtros: cuadros de cada color</span>
+        </div>
+      </div>
+
+      <div id="filters-card" class="card filters-card" hidden>
+        <h2>Filtros de chunks pesados</h2>
+        <p class="small muted">Opcionales. Colorean el mapa para ver qué chunks causan lag y qué hay en ellos antes de borrar. Con un filtro activado, toca un chunk con «Mover» (o marca una zona) para ver lo que contiene.</p>
+        <label class="radio filter-opt"><input id="f-ground" type="checkbox"><span><i class="sw sw-f-ground"></i><strong>Morado · objetos en el suelo</strong></span></label>
+        <label class="inline filter-sub">Desde
+          <input id="f-ground-min" type="number" inputmode="numeric" min="1" max="100000" value="50">
+          montones tirados por chunk</label>
+        <label class="radio filter-opt"><input id="f-player" type="checkbox"><span><i class="sw sw-f-player"></i><strong>Rojo · objetos puestos por jugadores</strong></span></label>
+        <label class="radio filter-opt"><input id="f-terrain" type="checkbox"><span><i class="sw sw-f-terrain"></i><strong>Azul · solo terreno explorado</strong></span></label>
+        <label class="inline filter-sub">Azul intenso si hay un jugador a
+          <select id="f-near">
+            <option value="4">4 chunks (64 bloques)</option>
+            <option value="8" selected>8 chunks (128 bloques)</option>
+            <option value="16">16 chunks (256 bloques)</option>
+            <option value="32">32 chunks (512 bloques)</option>
+          </select>
+          o menos</label>
+        <div id="filter-details" class="filter-details"></div>
+        <details class="help">
+          <summary>¿Cómo funciona cada filtro?</summary>
+          <h3><i class="sw sw-f-ground"></i>Morado · objetos tirados en el suelo</h3>
+          <p>Cuenta los objetos que están <strong>en el suelo</strong> de cada chunk (lo que sueltan los jugadores, los mobs al morir, las granjas, los cactus que rompen cosas…). En el juego, cada montón tirado es una <strong>entidad</strong>: 64 piedras juntas son 1 montón, pero 64 piedras sueltas por separado son 64 entidades. Lo que da lag es el número de entidades (el servidor las mueve y comprueba en cada tick), por eso el límite se cuenta en <strong>montones</strong>.</p>
+          <p>Se colorea el chunk si tiene al menos el número de montones que pongas (50 por defecto). Como orientación: pocas decenas casi no se notan; a partir de unos cientos en el mismo chunk el lag ya se nota, y miles lo hacen injugable. Al tocar el chunk ves cuántos montones y objetos hay y de qué tipo (por ejemplo «Piedra ×3.200 · 80 montones»).</p>
+          <p class="muted">Los objetos tirados desaparecen solos a los 5 minutos, pero solo si el chunk está cargado: en zonas donde no hay nadie se quedan guardados en el mundo. Son los que había cuando se guardó el mundo.</p>
+          <h3><i class="sw sw-f-player"></i>Rojo · objetos puestos por jugadores</h3>
+          <p>Colorea los chunks donde hay <strong>objetos guardados</strong>: cofres, barriles, cajas de shulker, tolvas, dispensadores, soltadores, hornos, atriles, marcos y marcos brillantes con un objeto, soportes de armadura con algo puesto, vagonetas con cofre o tolva, barcos con cofre y animales con cofre, montura o armadura (burros, mulas, llamas, caballos, camellos, cerdos), y ayudantes con un objeto.</p>
+          <p>Al tocar el chunk ves <strong>qué objetos hay</strong> y cuántos (también lo que hay dentro de cajas de shulker y bultos). Los cofres de estructuras que nadie ha abierto todavía no cuentan: su botín aún no existe. Las bóvedas, los generadores de las cámaras de desafío y la arena sospechosa tampoco cuentan.</p>
+          <p class="muted">Sirve para no borrar por error una base o un almacén: un chunk rojo casi siempre ha tenido a un jugador detrás.</p>
+          <h3><i class="sw sw-f-terrain"></i>Azul · solo terreno explorado</h3>
+          <p>Colorea los chunks que <strong>no tienen ni objetos de jugadores ni objetos tirados</strong>: zonas que solo se generaron al pasar por ellas. Son las más seguras de borrar para aligerar el mundo; se volverán a generar iguales (o con lo nuevo de la versión actual) cuando alguien vuelva.</p>
+          <p>Se ven de un <strong>azul más intenso</strong> si la última posición guardada de algún jugador está a la distancia que elijas (8 chunks por defecto) o menos: puede que esté construyendo cerca, así que mejor revisarlas antes. Los bloques que un jugador haya colocado (por ejemplo, una casa vacía sin cofres) no se detectan: el azul solo mira objetos.</p>
+          <h3><i class="sw sw-f-split"></i>Si se activan varios</h3>
+          <p>Los chunks que cumplen más de un filtro activado (por ejemplo, un almacén con objetos por el suelo: morado y rojo) se dividen en <strong>cuadros de cada color</strong>. Un chunk azul nunca coincide con los otros dos, porque el azul significa justo que no hay objetos.</p>
+          <h3>Ver lo que hay</h3>
+          <p>Con algún filtro activado, toca un chunk con la herramienta <strong>Mover</strong> para ver su detalle. Si marcas una zona (pintando, con el rectángulo o con coordenadas) se muestra el total de todo lo marcado. El detalle solo enseña lo de los filtros activados.</p>
+        </details>
       </div>
 
       <div class="card">

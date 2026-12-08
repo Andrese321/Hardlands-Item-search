@@ -198,7 +198,7 @@ private val EXCLUDED_KEYS = setOf("Offers", "persistingOffers", "Recipes", "buyA
 private fun isJsNumber(v: Any?) = v is Byte || v is Short || v is Int || v is Float || v is Double
 
 /** num() de JS: número o long → Double; lo demás → null. */
-private fun num(v: Any?): Double? = when (v) {
+internal fun num(v: Any?): Double? = when (v) {
     is Long -> v.toDouble()
     is Number -> v.toDouble()
     else -> null
@@ -206,9 +206,9 @@ private fun num(v: Any?): Double? = when (v) {
 
 private fun isObj(v: Any?) = v is Map<*, *> || v is List<*> || v === NbtArray
 
-private fun get(node: Any?, key: String): Any? = (node as? Map<*, *>)?.get(key)
+internal fun get(node: Any?, key: String): Any? = (node as? Map<*, *>)?.get(key)
 
-private fun truthy(v: Any?): Boolean = when (v) {
+internal fun truthy(v: Any?): Boolean = when (v) {
     null -> false
     is String -> v.isNotEmpty()
     is Long -> v != 0L
@@ -268,7 +268,7 @@ fun collectItems(node: Any?, emit: Emit, via: List<String> = emptyList(), sectio
     }
 }
 
-private fun floorPos(pos: Any?): DoubleArray? {
+internal fun floorPos(pos: Any?): DoubleArray? {
     if (pos !is List<*> || pos.size < 3) return null
     val v = DoubleArray(pos.size) { i -> Math.floor(num(pos[i]) ?: Double.NaN) }
     return if (v.all { !it.isNaN() && !it.isInfinite() }) v else null

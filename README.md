@@ -175,8 +175,26 @@ lo mismo con código nativo:
   (Android 8 o posterior; hay que permitir instalar apps de origen desconocido). La compila GitHub
   sola (`.github/workflows/android.yml`) cada vez que cambia algo y cada versión se instala encima
   de la anterior. En la web, en Android, sale un enlace a la descarga.
-- **Interfaz:** es la misma página del buscador, copiada dentro de la app. Solo está el buscador de
-  objetos; chunks, archivos y semilla siguen en la web.
+- **Interfaz:** son las mismas páginas de la web, copiadas dentro de la app: el buscador de objetos
+  y **Borrar chunks** (misma vista satélite, pincel, rectángulos y coordenadas). Archivos y semilla
+  siguen en la web.
+- **Borrar chunks en la app:** el motor nativo lee el mundo, dibuja la vista satélite (mismos píxeles
+  que la web) y prepara el borrado como un `.log` nuevo de LevelDB con los registros de borrado. El
+  mundo modificado no pasa por la memoria del navegador: se escribe directamente en el archivo que
+  elijas (.mcworld y/o .zip con la misma estructura que el original). Si el original es un .zip, los
+  ficheros se copian tal cual, sin descomprimir.
+- **Filtros de chunks pesados** (solo en la app, opcionales):
+  - **Morado:** chunks con al menos N montones de objetos tirados en el suelo (entidades
+    `minecraft:item`; 50 por defecto). Al tocar el chunk o marcar una zona se ve cuántos montones y
+    objetos hay y de qué tipo.
+  - **Rojo:** chunks con objetos puestos por jugadores: bloques con inventario (cofres, barriles,
+    shulkers, tolvas, marcos con objeto…; no bóvedas, generadores ni cofres de botín sin abrir) y
+    entidades que guardan objetos (soportes de armadura, vagonetas y barcos con cofre, animales con
+    cofre o montura, ayudantes). El detalle lista los objetos, también los de dentro de shulkers.
+  - **Azul:** chunks sin objetos de jugadores ni objetos tirados (solo terreno explorado); azul
+    intenso si la última posición de un jugador está a 4–32 chunks o menos.
+  - Si un chunk cumple varios filtros activados, se divide en cuadros de cada color (solo morado y
+    rojo pueden coincidir). La página explica cada filtro en «¿Cómo funciona cada filtro?».
 - **Motor nativo** (`android/engine`, Kotlin sin Android): lector de ZIP (lecturas directas del
   fichero, `java.util.zip.Inflater`), LevelDB (MANIFEST, tablas mezcladas por nivel, .log en dos
   pasadas), NBT y extracción de objetos. Es la misma lógica que `js/`, y da **exactamente el mismo
@@ -195,6 +213,7 @@ Compilar y probar el motor en un ordenador (Java 17+):
 ```
 cd android/engine && gradle test
 gradle installDist && build/install/engine/bin/engine mundo.zip indice.bin [--entidades] [--zona x,z,r,dim]
+build/install/engine/bin/engine --chunks mundo.zip [--borrar dim x1 z1 x2 z2 salida.zip [--mcworld]] [--satelite dim res salida.bin [--corte y]]
 ```
 
 ## Privacidad y seguridad

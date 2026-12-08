@@ -147,6 +147,9 @@ class ZipArchive(private val ra: RandomAccess) {
         val localOffset: Long,
         val nameLen: Int,
         val extraLen: Int,
+        val crc: Long = 0,
+        val time: Int = 0,
+        val date: Int = 0,
     )
 
     val entries: List<Entry>
@@ -188,6 +191,9 @@ class ZipArchive(private val ra: RandomAccess) {
         while (i < count && p + 46 <= cd.size) {
             if (i32le(cd, p) != 0x02014b50) break
             val method = u16le(cd, p + 10)
+            val time = u16le(cd, p + 12)
+            val date = u16le(cd, p + 14)
+            val crc = u32le(cd, p + 16)
             var compSize = u32le(cd, p + 20)
             var uncompSize = u32le(cd, p + 24)
             val nameLen = u16le(cd, p + 28)
@@ -208,11 +214,26 @@ class ZipArchive(private val ra: RandomAccess) {
                 }
                 e += 4 + len
             }
-            if (!name.endsWith("/")) list.add(Entry(name, method, compSize, uncompSize, localOffset, nameLen, extraLen))
+            if (!name.endsWith("/")) list.add(Entry(name, method, compSize, uncompSize, localOffset, nameLen, extraLen, crc, time, date))
             p += 46 + nameLen + extraLen + commentLen
             i++
         }
         entries = list
+    }
+
+    /** Copia los datos tal cual (comprimidos o no) de una entrada: para rehacer un ZIP sin descomprimir. */
+    fun copyRaw(e: Entry, out: java.io.OutputStream, onBytes: (Int) -> Unit = {}) {
+        var pos = dataStart(e)
+        var left = e.compSize
+        val buf = ByteArray(1 shl 16)
+        while (left > 0) {
+            val n = minOf(buf.size.toLong(), left).toInt()
+            ra.readFully(pos, buf, 0, n)
+            out.write(buf, 0, n)
+            pos += n
+            left -= n
+            onBytes(n)
+        }
     }
 
     private fun dataStart(e: Entry): Long {

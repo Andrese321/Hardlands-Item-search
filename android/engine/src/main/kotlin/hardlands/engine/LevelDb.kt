@@ -26,7 +26,7 @@ private val fastCrc: ThreadLocal<java.util.zip.Checksum?> = ThreadLocal.withInit
     }
 }
 
-private fun crc32c(b: ByteArray, start: Int, end: Int): Int {
+internal fun crc32c(b: ByteArray, start: Int, end: Int): Int {
     val fast = fastCrc.get()
     if (fast != null) {
         fast.reset()
@@ -37,6 +37,8 @@ private fun crc32c(b: ByteArray, start: Int, end: Int): Int {
     for (i in start until end) c = CRC_TABLE[(c xor b[i].toInt()) and 0xff] xor (c ushr 8)
     return c.inv()
 }
+
+internal fun maskCrc(crc: Int): Int = ((crc ushr 15) or (crc shl 17)) + 0xa282ead8.toInt()
 
 private fun unmaskCrc(masked: Int): Int {
     val rot = masked - 0xa282ead8.toInt()
@@ -196,7 +198,7 @@ private fun logRecords(bytes: ByteArray, len: Int, state: LogState, onRecord: (B
 }
 
 /** Registros de un fichero .log leído por partes (no se carga entero). */
-private fun forEachLogRecord(stream: InputStream, onRecord: (ByteArray, Int, Int) -> Unit, onBytes: (Int) -> Unit) {
+internal fun forEachLogRecord(stream: InputStream, onRecord: (ByteArray, Int, Int) -> Unit, onBytes: (Int) -> Unit) {
     val chunk = LOG_BLOCK * 32 // 1 MB
     val buf = ByteArray(chunk * 2)
     var len = 0
@@ -219,7 +221,7 @@ private fun forEachLogRecord(stream: InputStream, onRecord: (ByteArray, Int, Int
 }
 
 /** Recorre un WriteBatch: cb(key, seq, valueOff, valueLen) con valueLen = -1 si es un borrado (el valor está en `data`). */
-private fun readWriteBatch(data: ByteArray, off: Int, len: Int, cb: (ByteArray, Long, Int, Int) -> Unit) {
+internal fun readWriteBatch(data: ByteArray, off: Int, len: Int, cb: (ByteArray, Long, Int, Int) -> Unit) {
     if (len < 12) return
     val end = off + len
     val seq = u64le(data, off)
@@ -257,6 +259,9 @@ class Manifest(
     val largest: Map<Long, ByteArray>,
     val logNumber: Long,
     val prevLogNumber: Long,
+    /** Siguiente número de fichero libre y última secuencia (para añadir un .log de cambios). */
+    val nextFile: Long = 0,
+    val lastSequence: Long = 0,
 )
 
 fun parseManifest(bytes: ByteArray): Manifest {
@@ -265,6 +270,8 @@ fun parseManifest(bytes: ByteArray): Manifest {
     val last = HashMap<Long, ByteArray>()
     var logNumber = 0L
     var prevLogNumber = 0L
+    var nextFile = 0L
+    var lastSequence = 0L
     val v = Varint()
     logRecords(bytes, bytes.size, LogState()) { rec, off, len ->
         val end = off + len
@@ -285,8 +292,8 @@ fun parseManifest(bytes: ByteArray): Manifest {
             when (val tag = varint().toInt()) {
                 1 -> lenPrefixed()
                 2 -> logNumber = varint()
-                3 -> varint()
-                4 -> varint()
+                3 -> nextFile = varint()
+                4 -> lastSequence = varint()
                 5 -> {
                     varint()
                     lenPrefixed()
@@ -313,7 +320,7 @@ fun parseManifest(bytes: ByteArray): Manifest {
             }
         }
     }
-    return Manifest(live, first, last, logNumber, prevLogNumber)
+    return Manifest(live, first, last, logNumber, prevLogNumber, nextFile, lastSequence)
 }
 
 // ---------- tablas .ldb / .sst ----------
@@ -501,6 +508,14 @@ class LevelDbScanner(
     private var done = 0L
     private var total = 1L
 
+    /** Tras run(): la secuencia más alta vista (MANIFEST y .log), el MANIFEST y el número de fichero más alto. */
+    var maxSeq = 0L
+        private set
+    var manifest: Manifest? = null
+        private set
+    var maxFileNumber = 0L
+        private set
+
     fun run() {
         val byName = files.associateBy { it.name }
         var manifest: Manifest? = null
@@ -518,11 +533,18 @@ class LevelDbScanner(
             manifest = null
             onWarning("No se pudo leer el MANIFEST (${e.message}).")
         }
+        this.manifest = manifest
+        maxSeq = manifest?.lastSequence ?: 0L
         val tables = ArrayList<Table>()
         val logs = ArrayList<DbFile>()
         for (f in files) {
+            val m = Regex("^MANIFEST-(\\d+)$").find(f.name)?.groupValues?.get(1)?.toLongOrNull()
+            if (m != null && m > maxFileNumber) maxFileNumber = m
+        }
+        for (f in files) {
             val num = fileNumber(f.name)
             if (num < 0) continue
+            if (num > maxFileNumber) maxFileNumber = num
             if (f.name.endsWith(".log")) {
                 if (manifest == null || num >= manifest.logNumber || (manifest.prevLogNumber != 0L && num == manifest.prevLogNumber)) logs.add(f)
             } else if (manifest == null || manifest.levels.containsKey(num)) {
@@ -565,6 +587,7 @@ class LevelDbScanner(
                     forEachLogRecord(f.source.openStream(), { rec, off, len ->
                         try {
                             readWriteBatch(rec, off, len) { key, seq, vOff, vLen ->
+                                if (seq > maxSeq) maxSeq = seq
                                 if (!wantKey(key)) return@readWriteBatch
                                 if (pass == 1) {
                                     val prev = newest.get(key)

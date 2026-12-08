@@ -3,7 +3,11 @@ import { inZones, blocksToChunkZone } from './chunks.js';
 import { TILE_CHUNKS } from './terrain.js';
 import { splitArchiveName } from './archive.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError, isMobile } from './sizewarn.js';
-import { DIMENSIONS } from './search.js';
+import { DIMENSIONS, itemLabel } from './search.js';
+import { nativeBridge, NativeChunkWorker } from './chunks-native.js';
+
+// En la app de Android lo pesado lo hace el motor nativo (ver chunks-native.js).
+const native = nativeBridge();
 
 const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat('es-ES');
@@ -47,6 +51,14 @@ const state = {
   tiles: new Map(), // "dim|modo" -> { tiles: Map("tx,tz" -> canvas), chunks }
   terrainReq: 0,
   terrainKey: null,
+  // Solo en la app: 6 números por chunk [x, z, contenedores, objetos de jugadores, montones tirados, objetos tirados]
+  // y los filtros de chunks «pesados». En la web son 4 (sin los del suelo) y no hay filtros.
+  stride: 4,
+  filters: { ground: false, player: false, terrain: false, groundMin: 50, near: 8 },
+  cls: {}, // dim -> Uint8Array con las marcas de los filtros de cada chunk
+  names: { items: {}, entities: {} },
+  detailsReq: 0,
+  detailsFor: null, // { title, zones, painted } de lo que se está mostrando
 };
 
 // ---------------------------------------------------------------- pantallas
@@ -79,9 +91,22 @@ $('btn-change').addEventListener('click', () => show('screen-load'));
 
 function startWorker() {
   state.worker?.terminate();
-  const w = new Worker(new URL('./chunks-worker.js', import.meta.url), { type: 'module' });
+  const w = native ? new NativeChunkWorker(native) : new Worker(new URL('./chunks-worker.js', import.meta.url), { type: 'module' });
   w.onmessage = ({ data }) => {
-    if (data.type === 'progress') {
+    if (data.type === 'opened') {
+      const { base, ext } = splitArchiveName(data.name || 'mundo.zip');
+      state.fileName = base;
+      state.ext = ext;
+    } else if (data.type === 'cancelled') {
+      markDone();
+      show('screen-load');
+    } else if (data.type === 'details') onDetails(data);
+    else if (data.type === 'detailsError') onDetails(null, data.message);
+    else if (data.type === 'saveProgress') onSaveProgress(data.value);
+    else if (data.type === 'saved') onSaved(data);
+    else if (data.type === 'saveError') onSaveError(data.message);
+    else if (data.type === 'saveCancelled') onSaveError(null);
+    else if (data.type === 'progress') {
       $('progress-bar').style.width = `${Math.round(data.value * 100)}%`;
       markProgress(data.value);
     } else if (data.type === 'status') {
@@ -107,7 +132,7 @@ function startWorker() {
       }
     }
   };
-  w.onerror = (e) => showError('Error interno: ' + (e.message || 'el navegador no pudo ejecutar la herramienta.'));
+  if (!native) w.onerror = (e) => showError('Error interno: ' + (e.message || 'el navegador no pudo ejecutar la herramienta.'));
   state.worker = w;
   return w;
 }
@@ -124,6 +149,29 @@ function open(message, name) {
   state.ext = ext;
   progressScreen();
   startWorker().postMessage(message);
+}
+
+// En la app: los botones abren el selector de Android y el motor nativo lee el mundo.
+if (native) {
+  document.body.classList.add('native');
+  $('input-zip').parentElement.lastChild.textContent = ' Abrir archivo .mcworld, .zip o .tar.gz';
+  document.querySelector('.size-hint').textContent = '📱 App de Android: el motor nativo lee el mundo, dibuja la vista satélite y crea el mundo modificado, mucho más rápido que el navegador. ' +
+    'Un .tar.gz se descomprime primero (necesita espacio libre igual al tamaño del mundo).';
+  for (const [id, kind] of [['input-zip', 'zip'], ['input-folder', 'folder']]) {
+    $(id).addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      progressScreen();
+      $('progress-status').textContent = 'Elige el mundo…';
+      startWorker().open(kind);
+    });
+  }
+  $('btn-cancel').hidden = false;
+  $('btn-cancel').addEventListener('click', () => {
+    $('progress-status').textContent = 'Cancelando…';
+    state.worker?.cancel();
+  });
+  window.addEventListener('pagehide', () => native.chunks(JSON.stringify({ type: 'close' })));
 }
 
 $('input-zip').addEventListener('change', async (e) => {
@@ -166,6 +214,9 @@ function onAnalyzed(data) {
   markDone();
   state.worldName = data.worldName;
   state.dims = data.dims;
+  state.stride = data.stride || 4;
+  state.cls = {};
+  state.detailsFor = null;
   state.players = data.players;
   state.zones = { 0: [], 1: [], 2: [] };
   state.painted = { 0: new Set(), 1: new Set(), 2: new Set() };
@@ -175,23 +226,26 @@ function onAnalyzed(data) {
   state.exists = {};
   for (const [d, arr] of Object.entries(data.dims)) {
     const set = new Set();
-    for (let i = 0; i < arr.length; i += 4) set.add(arr[i] + ',' + arr[i + 1]);
+    for (let i = 0; i < arr.length; i += state.stride) set.add(arr[i] + ',' + arr[i + 1]);
     state.exists[d] = set;
   }
   state.firstCorner = null;
   // Mundo enorme en el móvil: la vista satélite no se carga sola (tarda y gasta
   // memoria); se puede activar en «Vista» cuando se quiera.
-  const total = Object.values(data.dims).reduce((n, a) => n + a.length / 4, 0);
-  const huge = isMobile() ? total > 150000 || (state.fileSize || 0) > 3 * 1024 ** 3 : total > 1500000;
+  const total = Object.values(data.dims).reduce((n, a) => n + a.length / state.stride, 0);
+  // en la app la vista satélite la calcula el motor nativo: se carga sola salvo en mundos gigantes
+  const huge = native ? total > 600000 : isMobile() ? total > 150000 || (state.fileSize || 0) > 3 * 1024 ** 3 : total > 1500000;
   state.viewMode = huge ? { 0: 'grid', 1: 'grid', 2: 'grid' } : { 0: 'top', 1: 'slice', 2: 'top' };
   $('world-name').textContent = data.worldName;
-  const counts = Object.entries(data.dims).map(([d, a]) => `${DIMENSIONS[d] ?? d}: ${fmt.format(a.length / 4)}`);
+  const counts = Object.entries(data.dims).map(([d, a]) => `${DIMENSIONS[d] ?? d}: ${fmt.format(a.length / state.stride)}`);
   $('world-stats').textContent = 'Chunks generados · ' + (counts.join(' · ') || 'ninguno');
   for (const opt of $('dim').options) opt.disabled = !data.dims[opt.value];
   state.dim = data.dims[0] ? 0 : Number(Object.keys(data.dims)[0] ?? 0);
   $('dim').value = String(state.dim);
   $('result').hidden = true;
   $('confirm').checked = false;
+  $('filters-card').hidden = state.stride < 6;
+  renderFilterDetails();
   show('screen-edit');
   fitView();
   syncViewControls();
@@ -202,6 +256,7 @@ function onAnalyzed(data) {
     $('sat-note').hidden = false;
     $('sat-note').textContent = `Mundo enorme (${fmt.format(total)} chunks): la vista satélite no se carga sola para ir más rápido. Si la quieres, elígela en el menú de vista (puede tardar varios minutos${isMobile() ? ' en el móvil' : ''}); la cuadrícula sirve igual para elegir qué borrar.`;
   }
+  if (native && data.warnings?.length) toast(data.warnings[0]);
 }
 
 // ---------------------------------------------------------------- selección
@@ -222,7 +277,7 @@ function selection() {
   let containers = 0;
   let items = 0;
   if (hasSelection()) {
-    for (let i = 0; i < arr.length; i += 4) {
+    for (let i = 0; i < arr.length; i += state.stride) {
       if ((state.mode === 'inside') === isMarked(arr[i], arr[i + 1])) {
         chunks++;
         containers += arr[i + 2];
@@ -230,7 +285,7 @@ function selection() {
       }
     }
   }
-  return { chunks, containers, items, total: arr.length / 4 };
+  return { chunks, containers, items, total: arr.length / state.stride };
 }
 
 function updateSummary() {
@@ -244,8 +299,9 @@ function updateSummary() {
         `(≈ ${fmt.format(s.chunks * 256)} bloques²).`),
     ];
     if (s.containers) {
-      parts.push(h('div', { class: 'danger' },
-        `⚠ Se perderán ${fmt.format(s.containers)} contenedores con ${fmt.format(s.items)} objetos (cofres, barriles…).`));
+      parts.push(h('div', { class: 'danger' }, state.stride >= 6
+        ? `⚠ Se perderán ${fmt.format(s.containers)} sitios con objetos de jugadores (cofres, barriles, marcos, soportes…) con ${fmt.format(s.items)} objetos.`
+        : `⚠ Se perderán ${fmt.format(s.containers)} contenedores con ${fmt.format(s.items)} objetos (cofres, barriles…).`));
     } else if (s.chunks) {
       parts.push(h('div', {}, 'No hay cofres con objetos en esos chunks.'));
     }
@@ -260,6 +316,7 @@ function updateSummary() {
   $('btn-build').disabled = !(s.chunks && $('confirm').checked);
   $('undo').disabled = !state.history.length;
   $('clear-sel').disabled = !hasSelection();
+  scheduleSelectionDetails();
   drawMap();
 }
 
@@ -328,6 +385,8 @@ $('form-radius').addEventListener('submit', (e) => {
 $('dim').addEventListener('change', (e) => {
   state.dim = Number(e.target.value);
   state.firstCorner = null;
+  state.detailsFor = null;
+  renderFilterDetails();
   $('result').hidden = true;
   fitView();
   syncViewControls();
@@ -452,17 +511,18 @@ $('btn-build').addEventListener('click', () => {
 
 function onBuilt(data) {
   state.building = false;
+  markDone();
   show('screen-edit');
   const result = $('result');
   result.hidden = false;
   result.replaceChildren(
-    h('h2', {}, 'Mundo modificado listo'),
-    h('p', {}, `Se han borrado ${fmt.format(data.chunks)} chunks (${fmt.format(data.keys)} registros` +
+    h('h2', {}, data.native ? 'Borrado preparado: guarda el mundo modificado' : 'Mundo modificado listo'),
+    h('p', {}, `Se ${data.native ? 'borrarán' : 'han borrado'} ${fmt.format(data.chunks)} chunks (${fmt.format(data.keys)} registros` +
       (data.actors ? `, ${fmt.format(data.actors)} entidades` : '') + '). Al abrir el mundo, Minecraft los generará de nuevo cuando alguien se acerque.'),
-    ...downloadLinks(data, `${state.fileName}-chunks-borrados`, state.ext),
+    ...(data.native ? saveButtons(data, `${state.fileName}-chunks-borrados`, state.ext) : downloadLinks(data, `${state.fileName}-chunks-borrados`, state.ext)),
   );
   result.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  toast('Mundo modificado listo para descargar');
+  toast(data.native ? 'Borrado preparado: guarda el mundo' : 'Mundo modificado listo para descargar');
 }
 
 // Botones de descarga del mundo modificado: .mcworld (para abrir con Minecraft
@@ -487,6 +547,11 @@ function downloadLinks(data, base, ext) {
     out.push(link(data.blob, base + (ext === '.mcworld' && !data.nested ? '.mcworld' : '.zip'),
       `Descargar .zip · misma estructura que el original (servidores)`, data.mcworld ? '' : 'primary'));
   }
+  return [...out, ...resultSteps(data)];
+}
+
+/** Cómo usar el mundo modificado (móvil/Realm y servidor). */
+function resultSteps(data) {
   const steps = [];
   if (data.mcworld) {
     steps.push(h('p', { class: 'steps-title' }, 'En el móvil (también PC y consola):'),
@@ -499,7 +564,7 @@ function downloadLinks(data, base, ext) {
     h('ol', { class: 'result-steps' },
       h('li', {}, 'Con el servidor apagado, sube el .zip como copia de seguridad a restaurar (o reemplaza la carpeta del mundo con su contenido).'),
       h('li', {}, 'Enciende el servidor. Si algo no va bien, restaura tu copia original.')));
-  return [...out, ...steps];
+  return steps;
 }
 
 // ---------------------------------------------------------------- vista satélite
@@ -517,7 +582,7 @@ function terrainRes() {
   // ?satres=8 en la dirección fuerza la resolución (para pruebas)
   const forced = Number(new URLSearchParams(location.search).get('satres'));
   if ([4, 8, 16].includes(forced)) return forced;
-  const n = (state.dims[state.dim]?.length || 0) / 4;
+  const n = (state.dims[state.dim]?.length || 0) / state.stride;
   const [full, half] = isMobile() ? [25000, 100000] : [80000, 300000];
   return n <= full ? 16 : n <= half ? 8 : 4;
 }
@@ -639,7 +704,7 @@ function fitView() {
   let maxX = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
-  for (let i = 0; i < arr.length; i += 4) {
+  for (let i = 0; i < arr.length; i += state.stride) {
     minX = Math.min(minX, arr[i]);
     maxX = Math.max(maxX, arr[i]);
     minZ = Math.min(minZ, arr[i + 1]);
@@ -691,7 +756,7 @@ function paint() {
     // base tenue para los chunks sin terreno guardado y, encima, las teselas
     ctx.globalAlpha = 0.35;
     ctx.fillStyle = c.chunk;
-    for (let i = 0; i < arr.length; i += 4) {
+    for (let i = 0; i < arr.length; i += state.stride) {
       const [x, y] = toScreen(arr[i], arr[i + 1], w, hgt);
       if (x + size < 0 || y + size < 0 || x > w || y > hgt) continue;
       ctx.fillRect(x, y, size, size);
@@ -705,8 +770,9 @@ function paint() {
       if (x + tsz < 0 || y + tsz < 0 || x > w || y > hgt) continue;
       ctx.drawImage(tile, x, y, tsz, tsz);
     }
+    paintFilters(arr, w, hgt, size);
     // marcas encima del terreno
-    for (let i = 0; i < arr.length; i += 4) {
+    for (let i = 0; i < arr.length; i += state.stride) {
       const [x, y] = toScreen(arr[i], arr[i + 1], w, hgt);
       if (x + size < 0 || y + size < 0 || x > w || y > hgt) continue;
       const del = anySel && (state.mode === 'inside') === isMarked(arr[i], arr[i + 1]);
@@ -714,7 +780,7 @@ function paint() {
         ctx.fillStyle = c.sel;
         ctx.fillRect(x, y, size, size);
       }
-      if (arr[i + 2] && s >= 3) {
+      if (arr[i + 2] && s >= 3 && !anyFilter()) {
         ctx.strokeStyle = c.chest;
         ctx.lineWidth = Math.min(3, s / 6);
         ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
@@ -741,12 +807,25 @@ function paint() {
     }
   } else {
     const gap = s >= 6 ? 1 : 0;
-    for (let i = 0; i < arr.length; i += 4) {
+    const filtering = anyFilter();
+    for (let i = 0; i < arr.length; i += state.stride) {
       const [x, y] = toScreen(arr[i], arr[i + 1], w, hgt);
       if (x + size < 0 || y + size < 0 || x > w || y > hgt) continue;
       const del = anySel && (state.mode === 'inside') === isMarked(arr[i], arr[i + 1]);
-      ctx.fillStyle = del ? c.del : arr[i + 2] ? c.chest : c.chunk;
+      ctx.fillStyle = del ? c.del : arr[i + 2] && !filtering ? c.chest : c.chunk;
       ctx.fillRect(x, y, size - gap, size - gap);
+    }
+    paintFilters(arr, w, hgt, size, gap);
+    if (filtering && anySel) {
+      // lo que se borrará, por encima de los colores de los filtros
+      ctx.strokeStyle = c.del;
+      ctx.lineWidth = Math.max(1, Math.min(3, s / 6));
+      for (let i = 0; i < arr.length; i += state.stride) {
+        if ((state.mode === 'inside') !== isMarked(arr[i], arr[i + 1])) continue;
+        const [x, y] = toScreen(arr[i], arr[i + 1], w, hgt);
+        if (x + size < 0 || y + size < 0 || x > w || y > hgt) continue;
+        if (size >= 4) ctx.strokeRect(x + 0.5, y + 0.5, size - gap - 1, size - gap - 1);
+      }
     }
   }
 
@@ -898,6 +977,7 @@ function tap(px, py) {
   const bz = Math.floor(cz * 16);
   if (state.tool !== 'rect') {
     $('map-hint').textContent = `Punto tocado: X ${bx} · Z ${bz} (chunk ${Math.floor(cx)}, ${Math.floor(cz)}).`;
+    if (anyFilter()) showChunkDetails(Math.floor(cx), Math.floor(cz));
     return;
   }
   if (!state.firstCorner) {
@@ -915,6 +995,350 @@ function tap(px, py) {
 
 window.addEventListener('resize', drawMap);
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', drawMap);
+
+// ---------------------------------------------------------------- guardar (app)
+
+// En la app el mundo modificado no se descarga: el motor nativo lo escribe
+// directamente en el archivo que elijas (sin pasar por la memoria del navegador).
+function saveButtons(data, base, ext) {
+  const btn = (format, name, label, cls) => h('button', {
+    type: 'button',
+    class: 'btn ' + cls,
+    onclick: () => {
+      $('save-status').hidden = false;
+      $('save-status').replaceChildren('Elige dónde guardar ', h('strong', {}, name), '…');
+      state.worker.postMessage({ type: 'save', format, name });
+    },
+  }, label);
+  const out = [];
+  if (data.mcworld) out.push(btn('mcworld', base + '.mcworld', 'Guardar .mcworld · para abrir con Minecraft', 'primary'));
+  out.push(btn('zip', base + (ext === '.mcworld' && !data.nested ? '.mcworld' : '.zip'), 'Guardar .zip · misma estructura que el original (servidores)', data.mcworld ? '' : 'primary'));
+  out.push(h('div', { id: 'save-status', class: 'small save-status', hidden: true }));
+  out.push(h('p', { class: 'small muted' }, 'Se escribe una copia completa del mundo (ocupa lo mismo que el original): hace falta ese espacio libre donde la guardes. Puedes guardar los dos formatos, uno detrás de otro.'));
+  return [...out, ...resultSteps(data)];
+}
+
+function onSaveProgress(value) {
+  const box = $('save-status');
+  if (!box) return;
+  box.hidden = false;
+  const pct = Math.round(value * 100);
+  box.replaceChildren(
+    h('div', {}, `Guardando el mundo modificado… ${pct} %`),
+    h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })),
+    h('button', { type: 'button', class: 'btn small', onclick: () => state.worker.cancel() }, 'Cancelar'));
+}
+
+function onSaved(data) {
+  const box = $('save-status');
+  if (box) {
+    box.hidden = false;
+    box.replaceChildren(h('strong', {}, '✔ Guardado: '), data.name || (data.format === 'mcworld' ? '.mcworld' : '.zip'));
+  }
+  toast('Mundo modificado guardado');
+}
+
+function onSaveError(message) {
+  const box = $('save-status');
+  if (!box) return;
+  if (!message) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren(h('strong', { class: 'danger' }, 'No se pudo guardar: '), message);
+}
+
+// ---------------------------------------------------------------- filtros (app)
+//
+// Morado: chunks con muchos objetos tirados en el suelo (cada montón tirado es
+//   una entidad y lo que da lag es el número de entidades).
+// Rojo: chunks con objetos puestos por jugadores (contenedores, marcos,
+//   soportes de armadura, vagonetas y barcos con cofre, animales con cofre o montura).
+// Azul: chunks que solo son terreno explorado (ni lo uno ni lo otro); más
+//   intenso si la última posición de un jugador está cerca.
+// Si un chunk cumple varios, se divide en cuadros de cada color.
+
+const FILTER_KEY = 'hardlands-chunk-filters';
+const F_GROUND = 1;
+const F_PLAYER = 2;
+const F_TERRAIN = 4;
+const F_TERRAIN_NEAR = 8;
+const FILTER_COLORS = {
+  ground: 'rgba(156, 39, 176, 0.8)',
+  player: 'rgba(229, 57, 53, 0.7)',
+  terrain: 'rgba(110, 185, 255, 0.7)',
+  terrainNear: 'rgba(16, 60, 220, 0.9)',
+};
+
+try {
+  Object.assign(state.filters, JSON.parse(localStorage.getItem(FILTER_KEY)) || {});
+  state.filters.ground = state.filters.player = state.filters.terrain = false; // empiezan apagados
+} catch {
+  /* sin almacenamiento */
+}
+
+function anyFilter() {
+  const f = state.filters;
+  return state.stride >= 6 && (f.ground || f.player || f.terrain);
+}
+
+/** Marcas de los filtros de cada chunk de la dimensión (se recalculan si cambian los ajustes). */
+function classes(dim) {
+  const f = state.filters;
+  const key = `${f.groundMin}|${f.near}`;
+  const cached = state.cls[dim];
+  if (cached?.key === key) return cached.flags;
+  const arr = state.dims[dim] || new Int32Array(0);
+  const st = state.stride;
+  // chunks cerca de la última posición de algún jugador (círculo de `near` chunks)
+  const R = f.near;
+  const near = new Set();
+  const nk = (x, z) => x * 8388608 + z;
+  for (const p of state.players) {
+    if (p.dim !== dim) continue;
+    const px = Math.floor(p.x / 16);
+    const pz = Math.floor(p.z / 16);
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) if (dx * dx + dz * dz <= R * R) near.add(nk(px + dx, pz + dz));
+    }
+  }
+  const flags = new Uint8Array(arr.length / st);
+  for (let i = 0, k = 0; i < arr.length; i += st, k++) {
+    let v = 0;
+    const holders = arr[i + 2];
+    const ground = arr[i + 4];
+    if (ground >= f.groundMin) v |= F_GROUND;
+    if (holders > 0) v |= F_PLAYER;
+    if (holders === 0 && ground === 0) v |= near.has(nk(arr[i], arr[i + 1])) ? F_TERRAIN_NEAR : F_TERRAIN;
+    flags[k] = v;
+  }
+  state.cls[dim] = { key, flags };
+  return flags;
+}
+
+/** Colores de un chunk según los filtros activos. */
+function filterColors(v) {
+  const f = state.filters;
+  const out = [];
+  if (f.ground && v & F_GROUND) out.push(FILTER_COLORS.ground);
+  if (f.player && v & F_PLAYER) out.push(FILTER_COLORS.player);
+  if (f.terrain && v & F_TERRAIN_NEAR) out.push(FILTER_COLORS.terrainNear);
+  else if (f.terrain && v & F_TERRAIN) out.push(FILTER_COLORS.terrain);
+  return out;
+}
+
+// Un color: el chunk entero. Varios: cuadros alternos (2 × 2) de cada color.
+function paintFilters(arr, w, hgt, size, gap = 0) {
+  if (!anyFilter()) return;
+  const flags = classes(state.dim);
+  const st = state.stride;
+  const inner = size - gap;
+  const half = inner / 2;
+  for (let i = 0, k = 0; i < arr.length; i += st, k++) {
+    if (!flags[k]) continue;
+    const cols = filterColors(flags[k]);
+    if (!cols.length) continue;
+    const [x, y] = toScreen(arr[i], arr[i + 1], w, hgt);
+    if (x + size < 0 || y + size < 0 || x > w || y > hgt) continue;
+    if (cols.length === 1) {
+      ctx.fillStyle = cols[0];
+      ctx.fillRect(x, y, inner, inner);
+      continue;
+    }
+    // arriba-izquierda, arriba-derecha, abajo-izquierda, abajo-derecha (tablero)
+    const order = [cols[0], cols[1], cols[1 + (cols.length > 2 ? 1 : 0)], cols[0]];
+    ctx.fillStyle = order[0];
+    ctx.fillRect(x, y, half, half);
+    ctx.fillStyle = order[1];
+    ctx.fillRect(x + half, y, half, half);
+    ctx.fillStyle = order[2];
+    ctx.fillRect(x, y + half, half, half);
+    ctx.fillStyle = order[3];
+    ctx.fillRect(x + half, y + half, half, half);
+  }
+}
+
+function saveFilters() {
+  try {
+    localStorage.setItem(FILTER_KEY, JSON.stringify({ groundMin: state.filters.groundMin, near: state.filters.near }));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+function syncFilterControls() {
+  const f = state.filters;
+  $('f-ground').checked = f.ground;
+  $('f-player').checked = f.player;
+  $('f-terrain').checked = f.terrain;
+  $('f-ground-min').value = String(f.groundMin);
+  $('f-near').value = String(f.near);
+  document.querySelector('.map-legend-filters').hidden = !anyFilter();
+  for (const [id, on] of [['lg-ground', f.ground], ['lg-player', f.player], ['lg-terrain', f.terrain], ['lg-terrain-near', f.terrain]]) $(id).hidden = !on;
+}
+
+for (const id of ['f-ground', 'f-player', 'f-terrain']) {
+  $(id).addEventListener('change', (e) => {
+    state.filters[{ 'f-ground': 'ground', 'f-player': 'player', 'f-terrain': 'terrain' }[id]] = e.target.checked;
+    syncFilterControls();
+    if (anyFilter() && !state.detailsFor && hasSelection()) scheduleSelectionDetails(0);
+    renderFilterDetails();
+    drawMap();
+  });
+}
+$('f-ground-min').addEventListener('change', (e) => {
+  const v = Math.round(Number(e.target.value));
+  state.filters.groundMin = v >= 1 && v <= 100000 ? v : 50;
+  saveFilters();
+  syncFilterControls();
+  renderFilterDetails();
+  drawMap();
+});
+$('f-near').addEventListener('change', (e) => {
+  state.filters.near = Number(e.target.value) || 8;
+  saveFilters();
+  renderFilterDetails();
+  drawMap();
+});
+syncFilterControls();
+
+// ---- detalle: lo que hay en el chunk tocado o en lo marcado
+
+let detailsTimer;
+function scheduleSelectionDetails(delay = 400) {
+  if (state.stride < 6) return;
+  clearTimeout(detailsTimer);
+  if (!hasSelection()) {
+    if (state.detailsFor?.selection) {
+      state.detailsFor = null;
+      renderFilterDetails();
+    }
+    return;
+  }
+  if (!anyFilter()) return;
+  detailsTimer = setTimeout(() => {
+    requestDetails({ selection: true, title: 'Lo marcado en el mapa', zones: state.zones[state.dim].map((z) => [...z]), painted: [...state.painted[state.dim]] });
+  }, delay);
+}
+
+function showChunkDetails(cx, cz) {
+  if (!(state.exists[state.dim] || new Set()).has(chunkId(cx, cz))) {
+    state.detailsFor = { title: `Chunk ${cx}, ${cz}`, empty: true, zones: [], painted: [] };
+    renderFilterDetails();
+    return;
+  }
+  requestDetails({ title: `Chunk ${cx}, ${cz} · bloques X ${cx * 16}…${cx * 16 + 15}, Z ${cz * 16}…${cz * 16 + 15}`, zones: [[cx, cz, cx, cz]], painted: [] });
+}
+
+function requestDetails(what) {
+  state.detailsFor = { ...what, dim: state.dim, loading: true };
+  const req = ++state.detailsReq;
+  state.detailsFor.req = req;
+  renderFilterDetails();
+  state.worker.postMessage({ type: 'details', req, dim: state.dim, zones: what.zones, painted: what.painted });
+}
+
+function onDetails(data, error) {
+  const d = state.detailsFor;
+  if (!d || (data && data.req !== d.req)) return;
+  d.loading = false;
+  d.data = data;
+  d.error = error;
+  renderFilterDetails();
+}
+
+/** Chunks azules (y cuántos con un jugador cerca) dentro de lo que se muestra. */
+function terrainCount(d) {
+  const arr = state.dims[d.dim] || new Int32Array(0);
+  const flags = classes(d.dim);
+  const painted = new Set(d.painted);
+  let blue = 0;
+  let nearN = 0;
+  for (let i = 0, k = 0; i < arr.length; i += state.stride, k++) {
+    if (!(inZones(arr[i], arr[i + 1], d.zones) || painted.has(chunkId(arr[i], arr[i + 1])))) continue;
+    if (flags[k] & F_TERRAIN) blue++;
+    if (flags[k] & F_TERRAIN_NEAR) nearN++;
+  }
+  return { blue, near: nearN };
+}
+
+const nChunks = (n) => `${fmt.format(n)} ${n === 1 ? 'chunk' : 'chunks'}`;
+
+function itemList(rows, render) {
+  const LIMIT = 12;
+  const li = (r) => h('li', {}, ...render(r));
+  const list = h('ul', { class: 'fd-list' }, rows.slice(0, LIMIT).map(li));
+  if (rows.length <= LIMIT) return list;
+  return h('div', {}, list, h('details', {}, h('summary', { class: 'small' }, `Ver los ${fmt.format(rows.length)} tipos`), h('ul', { class: 'fd-list' }, rows.slice(LIMIT).map(li))));
+}
+
+function renderFilterDetails() {
+  const box = $('filter-details');
+  if (!box) return;
+  const d = state.detailsFor;
+  if (!anyFilter()) {
+    box.replaceChildren(h('p', { class: 'small muted' }, 'Activa un filtro para colorear el mapa y ver qué hay en cada chunk.'));
+    return;
+  }
+  if (!d) {
+    box.replaceChildren(h('p', { class: 'small muted' }, 'Toca un chunk con «Mover» para ver qué tiene, o marca una zona (Pintar, Rectángulo o coordenadas) para ver el total de la zona.'));
+    return;
+  }
+  const f = state.filters;
+  const parts = [h('div', { class: 'fd-title' }, d.title)];
+  if (d.empty) {
+    parts.push(h('p', { class: 'small muted' }, 'Este chunk no existe en el mundo (no se ha generado).'));
+  } else if (d.loading) {
+    parts.push(h('p', { class: 'small muted' }, 'Calculando…'));
+  } else if (d.error) {
+    parts.push(h('p', { class: 'small danger' }, 'No se pudo calcular: ' + d.error));
+  } else if (d.data) {
+    const x = d.data;
+    if (d.selection) parts.push(h('p', { class: 'small muted' }, `${nChunks(x.chunks)} ${x.chunks === 1 ? 'generado' : 'generados'} en la zona.`));
+    if (f.ground) {
+      const heavy = d.selection ? null : x.groundStacks >= f.groundMin;
+      parts.push(h('div', { class: 'fd-sec fd-ground' },
+        h('strong', {}, h('i', { class: 'sw sw-f-ground' }), 'Tirado en el suelo: '),
+        x.groundStacks
+          ? `${fmt.format(x.groundStacks)} ${x.groundStacks === 1 ? 'montón' : 'montones'} (entidades) con ${fmt.format(x.groundItems)} objetos` +
+            (d.selection ? ` en ${nChunks(x.groundChunks)}` : heavy ? ' · supera el límite del filtro' : ' · por debajo del límite del filtro')
+          : 'nada.',
+        x.ground.length ? itemList(x.ground, ([id, items, stacks]) => [h('span', {}, itemLabel(id, state.names)), h('span', { class: 'muted' }, ` ×${fmt.format(items)} · ${fmt.format(stacks)} ${stacks === 1 ? 'montón' : 'montones'}`)]) : null));
+    }
+    if (f.player) {
+      parts.push(h('div', { class: 'fd-sec fd-player' },
+        h('strong', {}, h('i', { class: 'sw sw-f-player' }), 'Puesto por jugadores: '),
+        x.holders
+          ? `${fmt.format(x.playerItems)} objetos en ${fmt.format(x.holders)} ${x.holders === 1 ? 'sitio' : 'sitios'} (cofres, barriles, marcos…)` + (d.selection ? ` · ${nChunks(x.playerChunks)}` : '')
+          : 'nada.',
+        x.player.length ? itemList(x.player, ([id, items]) => [h('span', {}, itemLabel(id, state.names)), h('span', { class: 'muted' }, ` ×${fmt.format(items)}`)]) : null));
+    }
+    if (f.terrain) {
+      const t = terrainCount(d);
+      const one = !d.selection;
+      parts.push(h('div', { class: 'fd-sec fd-terrain' },
+        h('strong', {}, h('i', { class: 'sw sw-f-terrain' }), 'Solo terreno: '),
+        one
+          ? (t.near ? `sí, y hay un jugador a ${f.near} chunks o menos.` : t.blue ? 'sí (ni objetos de jugadores ni objetos tirados).' : 'no.')
+          : nChunks(t.blue + t.near) + (t.near ? `, ${fmt.format(t.near)} con un jugador cerca` : '') + '.'));
+    }
+  }
+  if (!d.selection && hasSelection()) {
+    parts.push(h('button', { type: 'button', class: 'btn small', onclick: () => scheduleSelectionDetails(0) }, 'Ver lo marcado'));
+  }
+  box.replaceChildren(...parts);
+}
+
+// nombres en español de los objetos (para el detalle de los filtros)
+if (native) {
+  fetch(new URL('../data/names_es.json', import.meta.url))
+    .then((r) => (r.ok ? r.json() : null))
+    .then((n) => {
+      if (n) state.names = n;
+    })
+    .catch(() => {});
+}
 
 setTool('move');
 checkPreviousCrash();
