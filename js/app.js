@@ -709,7 +709,10 @@ function renderPlace(place, hitId = null) {
         },
       }, via.length ? 'Ver contenido' : loc.kind === 'player' ? 'Ver inventario' : 'Ver qué hay aquí'),
       loc.x != null ? h('button', { class: 'btn small', onclick: () => copy(`${loc.x} ${loc.y} ${loc.z}`) }, 'Copiar coordenadas') : null,
-      loc.x != null ? h('button', { class: 'btn small', onclick: () => copy(tpCommand(loc)) }, 'Copiar /tp') : null),
+      loc.x != null ? h('button', { class: 'btn small', onclick: () => copy(tpCommand(loc)) }, 'Copiar /tp') : null,
+      // desde una búsqueda normal: lo mismo, pero alrededor de esta persona (y con su inventario)
+      loc.kind === 'player' && loc.x != null && state.near?.player !== loc.player
+        ? h('button', { class: 'btn small', onclick: () => searchAround(loc.player, true) }, 'Buscar alrededor') : null),
   );
 }
 
@@ -786,11 +789,11 @@ function nearFilter() {
 }
 
 /** Busca en lo que lleva el jugador y en lo que hay a su alrededor. */
-function searchAround(id) {
+function searchAround(id, keepQuery = false) {
   const prev = state.near ?? savedNear();
   state.player = null;
   state.near = { player: id, r: prev.r, extend: prev.extend };
-  $('query').value = '';
+  if (!keepQuery) $('query').value = '';
   selectTab('search');
   runSearch();
   $('player-filter').scrollIntoView({ block: 'start' });

@@ -23,7 +23,9 @@ objeto y te dice **dónde está** (coordenadas y dimensión) o **qué jugador lo
   persona y en los cofres, barriles, entidades… que hay en el radio que elijas (hasta 2.000 bloques)
   alrededor de su última posición; sin escribir nada salen todos. Si otro jugador está dentro de ese
   radio, se busca también en un radio igual alrededor de él (lo del principio se queda); se puede
-  desactivar. En un desplegable aparte salen los jugadores que están dentro. Funciona con el mundo
+  desactivar. En un desplegable aparte salen los jugadores que están dentro. También se puede
+  empezar desde una búsqueda normal: los resultados de un jugador tienen «Buscar alrededor», que
+  mantiene lo que buscabas. Funciona con el mundo
   entero o con una zona escaneada; si la búsqueda se sale de la zona, lo avisa.
 - **Como en el juego:** el contenido se ve en casillas de 9 en 9, como el inventario de Minecraft,
   con el dibujo de cada objeto, su número, el brillo de los encantados y la casilla exacta en la que
