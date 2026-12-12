@@ -1340,6 +1340,9 @@ if (native) {
     .catch(() => {});
 }
 
+// En Android (navegador) se avisa de que existe la app.
+if (!native && /Android/i.test(navigator.userAgent)) $('app-hint').hidden = false;
+
 setTool('move');
 checkPreviousCrash();
 
