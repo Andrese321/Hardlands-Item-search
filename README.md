@@ -128,6 +128,18 @@ Tercera herramienta, en la pestaña **Archivos**:
 
 El mundo original nunca se modifica.
 
+### Hologramas de HoloPrint en multijugador
+
+En la misma página hay un arreglo para los paquetes de texturas de
+[HoloPrint](https://github.com/SuperLlama88888/holoprint) (CC BY-NC-SA 4.0). Los controles con objetos
+de HoloPrint están en el render controller del jugador, que cada juego ejecuta para todos los
+jugadores visibles: el golpe con cuero de otro jugador cambiaba tus capas, y varios jugadores
+escribían a la vez en las mismas variables temporales (capas quietas o desincronizadas).
+`js/holoprint-fix.js` marca al jugador local en el render controller de primera persona
+(`v.hl_local=1`) y el de tercera persona solo ejecuta los controles si el jugador tiene esa marca.
+El paquete sale con UUID nuevos y «· multijugador» en el nombre. Sigue siendo solo de texturas.
+Lo que se hace en el propio soporte de armaduras (golpe, objeto, postura) sigue siendo compartido.
+
 ## Estructuras por semilla (`seed.html`)
 
 Cuarta herramienta, en la pestaña **Semilla**: busca estructuras cercanas entre sí en una semilla,
