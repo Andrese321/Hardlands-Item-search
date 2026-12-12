@@ -3,7 +3,6 @@ import { buildTree } from './files.js';
 import { splitArchiveName } from './archive.js';
 import { checkBeforeOpen, looksLikeTar, markStart, markDone, markStatus, markProgress, checkPreviousCrash, explainError } from './sizewarn.js';
 import { itemLabel } from './search.js';
-import { fixHoloPrintPack } from './holoprint-fix.js';
 import { checkStructureFile, structureName, uniqueNames, structureId, buildMcpack, loadCommand, LOADER_EVENT, shortName } from './inject.js';
 
 const $ = (id) => document.getElementById(id);
@@ -478,31 +477,6 @@ function renderInject() {
   btn.disabled = !(n && $('inject-confirm').checked);
   renderCommandPreviews();
 }
-
-// ---------------------------------------------------------------- HoloPrint multijugador
-
-$('input-holoprint').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
-  const box = $('holoprint-result');
-  box.hidden = false;
-  box.replaceChildren(h('p', { class: 'muted' }, 'Arreglando ' + file.name + '…'));
-  try {
-    const { bytes, name, status } = fixHoloPrintPack(new Uint8Array(await file.arrayBuffer()));
-    const base = file.name.replace(/\.(mcpack|zip)$/i, '');
-    const outName = status === 'fixed' ? `${base}-multijugador.mcpack` : file.name.replace(/\.zip$/i, '.mcpack');
-    const blob = new Blob([bytes], { type: 'application/octet-stream' });
-    box.replaceChildren(
-      h('p', {}, h('strong', {}, status === 'fixed' ? '✔ Paquete arreglado: ' : 'Este paquete ya estaba arreglado: '), name),
-      h('button', { type: 'button', class: 'btn primary', onclick: () => saveBlob(blob, outName) }, 'Descargar ' + outName),
-      h('p', { class: 'small muted' }, 'Ábrelo con Minecraft para importarlo y actívalo en el mundo (Paquetes de recursos). Todos los que construyan deben usar esta versión.'),
-    );
-    if (status === 'fixed') saveBlob(blob, outName);
-  } catch (err) {
-    box.replaceChildren(h('p', { class: 'danger' }, err?.message || String(err)));
-  }
-});
 
 $('input-structs').addEventListener('change', async (e) => {
   const files = [...e.target.files];

@@ -319,7 +319,7 @@ function setupNative() {
   };
   const hint = document.querySelector('.size-hint');
   hint.replaceChildren('📱 App de Android: lee el mundo con el motor nativo, mucho más rápido que el navegador. ' +
-    'El borrado de chunks (con filtros de chunks pesados) está en la pestaña Chunks; archivos y semilla, en ',
+    'El borrado de chunks (con filtros de chunks pesados) está en la pestaña Chunks; las demás herramientas (archivos, semilla, HoloPrint), en ',
   h('a', { href: 'https://andrese321.github.io/Hardlands-Item-search/' }, 'la página web'), '.');
   try {
     const v = $('app-version');

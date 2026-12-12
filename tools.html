@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hardlands · Herramientas</title>
+  <meta name="description" content="Más herramientas para mundos de Minecraft Bedrock: archivos y estructuras, estructuras por semilla y HoloPrint en multijugador.">
+  <meta name="theme-color" content="#1f6f3a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <img src="icons/icon.svg" alt="" width="28" height="28">
+    <div>
+      <h1>Hardlands</h1>
+      <p>Herramientas · Minecraft Bedrock</p>
+    </div>
+  </header>
+  <nav class="appnav">
+    <a href="index.html">Objetos</a>
+    <a href="chunks.html">Chunks</a>
+    <a href="tools.html" class="web-only" aria-current="page">Herramientas</a>
+  </nav>
+
+  <main>
+    <p class="muted tools-intro">Lo principal está en <a href="index.html">Objetos</a> y <a href="chunks.html">Chunks</a>. Aquí están las demás herramientas.</p>
+    <a class="card tool-link" href="files.html">
+      <span class="tool-icon" aria-hidden="true">📦</span>
+      <span>
+        <strong>Archivos y estructuras</strong>
+        <span class="muted small">Explora los archivos de un mundo, saca sus estructuras como .mcstructure, bórralas o mete estructuras nuevas (.mcpack o dentro del mundo).</span>
+      </span>
+    </a>
+    <a class="card tool-link" href="seed.html">
+      <span class="tool-icon" aria-hidden="true">🧭</span>
+      <span>
+        <strong>Estructuras por semilla</strong>
+        <span class="muted small">Encuentra aldeas, templos, monumentos y demás estructuras a partir de la semilla del mundo.</span>
+      </span>
+    </a>
+    <a class="card tool-link" href="holoprint.html">
+      <span class="tool-icon" aria-hidden="true">🧱</span>
+      <span>
+        <strong>HoloPrint en multijugador</strong>
+        <span class="muted small">Arregla un paquete de HoloPrint para que, con varios jugadores cerca, cada uno mueva sus propias capas con su objeto.</span>
+      </span>
+    </a>
+  </main>
+
+  <footer id="app-version" class="version"></footer>
+  <script type="module" src="js/version.js"></script>
+</body>
+</html>

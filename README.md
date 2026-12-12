@@ -128,9 +128,9 @@ Tercera herramienta, en la pestaña **Archivos**:
 
 El mundo original nunca se modifica.
 
-### Hologramas de HoloPrint en multijugador
+## HoloPrint en multijugador (`holoprint.html`)
 
-En la misma página hay un arreglo para los paquetes de texturas de
+La página `holoprint.html` (pestaña Herramientas) arregla los paquetes de texturas de
 [HoloPrint](https://github.com/SuperLlama88888/holoprint) (CC BY-NC-SA 4.0). Los controles con objetos
 de HoloPrint están en el render controller del jugador, que cada juego ejecuta para todos los
 jugadores visibles: el golpe con cuero de otro jugador cambiaba tus capas, y varios jugadores
@@ -337,6 +337,7 @@ js/chunks-app.js        interfaz y mapa de la herramienta de chunks
 js/chunks-worker.js     trabajo pesado de la herramienta de chunks
 js/terrain.js           vista satélite: lectura de subchunks, columnas visibles y teselas
 data/block_colors.json  color de cada bloque (media de su textura oficial; tools/build-block-colors.py)
+tools.html              pestaña Herramientas: enlaces a archivos, semilla y HoloPrint
 files.html              explorador de archivos y estructuras
 js/files.js             extracción de estructuras (.mcstructure) y árbol de archivos
 js/files-app.js         interfaz del explorador
@@ -344,6 +345,9 @@ js/files-worker.js      trabajo pesado del explorador
 js/inject.js            meter estructuras: .mcpack o dentro del mundo
 js/edit.js              copia del mundo con borrados (lo usan chunks y estructuras)
 seed.html               buscador de estructuras por semilla
+holoprint.html          arreglo multijugador para paquetes de HoloPrint
+js/holoprint-fix.js     el arreglo (render controller del jugador y manifest)
+js/holoprint-app.js     interfaz de la página de HoloPrint
 js/seedfinder.js        posiciones de estructuras de Bedrock y búsqueda de parejas
 js/seed-app.js          interfaz del buscador por semilla
 js/seed-worker.js       trabajo pesado del buscador por semilla y lectura de level.dat

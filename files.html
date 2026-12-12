@@ -22,11 +22,11 @@
   <nav class="appnav">
     <a href="index.html">Objetos</a>
     <a href="chunks.html">Chunks</a>
-    <a href="files.html" class="web-only" aria-current="page">Archivos</a>
-    <a href="seed.html" class="web-only">Semilla</a>
+    <a href="tools.html" class="web-only" aria-current="page">Herramientas</a>
   </nav>
 
   <main>
+    <p class="crumb"><a href="tools.html">← Herramientas</a></p>
     <section id="screen-load" class="screen">
       <div class="card">
         <h2>Archivos del mundo</h2>
@@ -152,34 +152,6 @@
         </div>
       </div>
       <div id="inject-result" class="inject-result" hidden></div>
-    </section>
-
-    <!-- Arreglo multijugador para los paquetes de HoloPrint -->
-    <section id="holoprint" class="card inject">
-      <h2>Hologramas de HoloPrint en multijugador</h2>
-      <p class="muted">Arregla un paquete de texturas creado con <a href="https://github.com/SuperLlama88888/holoprint" target="_blank" rel="noopener">HoloPrint</a> para que, con varios jugadores cerca, <strong>cada uno mueva sus propias capas</strong> sin que se queden quietas ni salten por lo que hacen los demás. Sigue siendo solo un paquete de texturas: no hace falta ningún add-on ni activar experimentos.</p>
-      <label class="btn primary file-btn">
-        <input id="input-holoprint" type="file" accept=".mcpack,.zip,application/zip,application/octet-stream">
-        Elegir el paquete de HoloPrint (.mcpack)
-      </label>
-      <div id="holoprint-result" class="inject-result" hidden></div>
-      <details class="help">
-        <summary>¿Qué arregla y cómo se usa?</summary>
-        <p><strong>El fallo:</strong> los controles con objetos de HoloPrint (golpear con cuero para cambiar de capa, con ladrillo para mostrar u ocultar, etc.) están en el código que dibuja a los jugadores. En tu juego ese código se ejecuta para <em>todos</em> los jugadores que ves, no solo para ti. Cuando alguien cerca golpea con cuero, tu juego cree que has sido tú y tu holograma cambia de capa. Y como cada jugador visible apunta sus acciones en el mismo sitio, con varios jugadores cerca se pisan: las capas se quedan quietas o se desincronizan.</p>
-        <p><strong>El arreglo:</strong> la vista en primera persona solo la tiene tu propio jugador, así que el paquete arreglado marca a tu jugador ahí, y los controles solo responden a lo que haces tú. Cada holograma ya era independiente en cada juego (lo que ves no se envía a los demás), así que ahora cada jugador ve y mueve sus propias capas sobre el mismo soporte de armaduras.</p>
-        <ol>
-          <li>Crea el paquete en HoloPrint como siempre, con los <strong>controles del jugador</strong> activados.</li>
-          <li>Elígelo aquí y descarga el paquete arreglado (se llama igual con «· multijugador» y tiene UUID nuevos, así que puede convivir con el original).</li>
-          <li>Todos los que vayan a construir lo instalan y lo activan (en un Realm o servidor se puede añadir al mundo; los que no lo tengan no verán el holograma).</li>
-          <li>Para cambiar <strong>tus</strong> capas usa los objetos (cuero, ladrillo, fragmento de amatista…), no el soporte.</li>
-        </ol>
-        <p class="muted"><strong>Ten en cuenta:</strong></p>
-        <ul class="muted">
-          <li>Lo que se hace <strong>en el propio soporte de armaduras</strong> (golpearlo, darle un objeto o cambiarle la postura) lo ve el servidor y por tanto cambia el holograma de todos. No se puede separar con un paquete de texturas: usa los objetos para lo tuyo.</li>
-          <li>Si juegas siempre en <strong>tercera persona</strong>, pasa un momento a primera persona después de entrar al mundo o de reaparecer, para que el paquete reconozca a tu jugador. Después funciona en cualquier vista.</li>
-          <li>Los paquetes de HoloPrint tienen licencia CC BY-NC-SA 4.0: el paquete arreglado también (no se puede vender).</li>
-        </ul>
-      </details>
     </section>
 
     <div id="error" class="card error" hidden>

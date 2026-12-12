@@ -673,3 +673,14 @@ body.native .appnav .web-only { display: none; }
 .lg-named { background: #55ffff; }
 .lg-hit { width: 12px; height: 12px; background: #4f9e3b; box-shadow: none; border: 2px solid; border-color: #2a5c1f #8fd16f #8fd16f #2a5c1f; }
 .lg-glint { width: 12px; height: 12px; box-shadow: none; background: linear-gradient(115deg, #8b8b8b 30%, rgb(200 120 255) 50%, #8b8b8b 70%); }
+
+/* ------------------------------------------------ página de herramientas */
+.crumb { margin: 0 0 10px; font-size: 0.9rem; }
+.crumb a { color: var(--accent); text-decoration: none; }
+.tools-intro { margin: 0 0 12px; }
+.tools-intro a { color: var(--accent); }
+.tool-link { display: flex; gap: 14px; align-items: flex-start; color: inherit; text-decoration: none; }
+.tool-link:hover, .tool-link:focus-visible { border-color: var(--accent); }
+.tool-link strong { display: block; margin-bottom: 4px; }
+.tool-link .small { display: block; }
+.tool-icon { font-size: 1.8rem; line-height: 1; flex: none; }
